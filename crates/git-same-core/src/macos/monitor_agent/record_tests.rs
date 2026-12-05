@@ -66,6 +66,22 @@ fn sha256_matches_a_known_digest() {
 }
 
 #[test]
+fn sha256_of_a_multi_chunk_file_matches_a_one_shot_digest() {
+    use sha2::{Digest, Sha256};
+    // Larger than the read buffer and not a multiple of it, so the loop
+    // crosses chunk boundaries and ends on a partial read.
+    let data: Vec<u8> = (0..200_003u32).map(|i| (i % 251) as u8).collect();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file");
+    std::fs::write(&path, &data).unwrap();
+    let expected: String = Sha256::digest(&data)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(sha256_file(&path).unwrap(), expected);
+}
+
+#[test]
 fn only_app_kinds_count_as_app_owned() {
     assert!(OwnerKind::HomebrewCask.is_app());
     assert!(OwnerKind::App.is_app());
