@@ -293,7 +293,14 @@ impl SetupState {
     }
 
     /// Build the WorkspaceProvider from current state.
+    ///
+    /// An org edit keeps the edited workspace's provider (kind, `api_url`,
+    /// `prefer_ssh`): its token came from that provider, so discovery must
+    /// ask the same host.
     pub fn build_workspace_provider(&self) -> WorkspaceProvider {
+        if let Some(ws) = &self.edit_workspace {
+            return ws.provider.clone();
+        }
         let kind = self.selected_provider();
         WorkspaceProvider {
             kind,

@@ -263,3 +263,28 @@ fn prev_step_on_org_edit_cancels() {
     assert!(matches!(state.outcome, Some(SetupOutcome::Cancelled)));
     assert_eq!(state.step, SetupStep::SelectOrgs);
 }
+
+#[test]
+fn build_workspace_provider_uses_the_edited_workspace_provider() {
+    let mut ws = WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/ws"));
+    ws.provider.kind = ProviderKind::GitHubEnterprise;
+    ws.provider.api_url = Some("https://ghe.example.com/api/v3".to_string());
+    ws.provider.prefer_ssh = false;
+    let state = SetupState::for_org_edit(ws, "token".to_string(), None);
+
+    let provider = state.build_workspace_provider();
+    assert_eq!(provider.kind, ProviderKind::GitHubEnterprise);
+    assert_eq!(
+        provider.api_url.as_deref(),
+        Some("https://ghe.example.com/api/v3")
+    );
+    assert!(!provider.prefer_ssh);
+}
+
+#[test]
+fn build_workspace_provider_without_edit_uses_wizard_choice() {
+    let state = SetupState::new("~/Git-Same/GitHub");
+    let provider = state.build_workspace_provider();
+    assert_eq!(provider.kind, state.selected_provider());
+    assert!(provider.api_url.is_none());
+}
