@@ -481,8 +481,11 @@ where
                     .max(MIN_FULLSCAN_INTERVAL);
                 if configured != interval {
                     interval = configured;
-                    next_full_scan =
-                        deadline_after(Instant::now(), full_scan_delay(interval, last_scan));
+                    next_full_scan = rescheduled_full_scan(
+                        next_full_scan,
+                        Instant::now(),
+                        full_scan_delay(interval, last_scan),
+                    );
                 }
             }
             // Cheap when nothing is missing: the classifier returns early.
@@ -507,6 +510,18 @@ fn full_scan_delay(interval: Duration, last_scan: Duration) -> Duration {
 /// interval.
 fn deadline_after(now: Instant, delay: Duration) -> Instant {
     now.checked_add(delay).unwrap_or_else(|| now + FAR_FUTURE)
+}
+
+/// The full-scan deadline after the configured interval changed: `now +
+/// delay`, unless a scan is already due. A `REFRESH_ALL` that reloaded the
+/// config also made a scan due, and the loop handles that request before the
+/// reload, so restarting the countdown here would silently drop it.
+fn rescheduled_full_scan(current: Instant, now: Instant, delay: Duration) -> Instant {
+    if current <= now {
+        current
+    } else {
+        deadline_after(now, delay)
+    }
 }
 
 /// Fold one socket request into the loop's schedule.

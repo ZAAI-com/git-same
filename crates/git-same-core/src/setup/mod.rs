@@ -6,6 +6,7 @@
 pub mod state;
 
 use crate::auth::{get_auth_for_provider, gh_cli};
+use crate::cache::invalidate_workspace_cache;
 use crate::checks::CheckResult;
 use crate::config::{Config, WorkspaceConfig, WorkspaceManager, WorkspaceProvider};
 use crate::errors::{AppError, Result};
@@ -104,10 +105,17 @@ pub async fn discover_org_entries(
 ///
 /// Every other field round-trips unchanged, so `last_synced`, filters, and
 /// provider settings survive the edit.
+///
+/// An empty org list means "every org", including ones joined later. It
+/// stays empty while nothing is deselected, so saving without changes never
+/// freezes it into today's list.
 pub fn workspace_with_selected_orgs(state: &SetupState) -> Result<WorkspaceConfig> {
     let Some(ws) = &state.edit_workspace else {
         return Err(AppError::config("No workspace is being edited"));
     };
+    if ws.orgs.is_empty() && state.orgs.iter().all(|org| org.selected) {
+        return Ok(ws.clone());
+    }
     let orgs = state.selected_orgs();
     if orgs.is_empty() {
         return Err(AppError::config("Select at least one organization"));
@@ -118,8 +126,21 @@ pub fn workspace_with_selected_orgs(state: &SetupState) -> Result<WorkspaceConfi
 }
 
 /// Persists the org selection of the workspace being edited.
+///
+/// A changed selection also drops the workspace's discovery cache: it only
+/// holds repos found under the old orgs, so a sync that reused it would never
+/// clone a newly added org.
 pub fn save_workspace_orgs(state: &SetupState) -> Result<()> {
-    WorkspaceManager::save(&workspace_with_selected_orgs(state)?)
+    let updated = workspace_with_selected_orgs(state)?;
+    WorkspaceManager::save(&updated)?;
+    let orgs_changed = state
+        .edit_workspace
+        .as_ref()
+        .is_some_and(|previous| previous.orgs != updated.orgs);
+    if orgs_changed {
+        invalidate_workspace_cache(&updated.root_path);
+    }
+    Ok(())
 }
 
 /// Persists the workspace represented by setup state.

@@ -221,6 +221,24 @@ impl CacheManager {
     }
 }
 
+/// Drop a workspace's discovery cache after its org selection changed.
+///
+/// The cache holds only repos found under the old orgs, so a sync that reused
+/// it would never see a newly added org. Best effort: the workspace is already
+/// saved when this runs, so a failure is logged and the stale cache simply
+/// expires with its TTL.
+pub fn invalidate_workspace_cache(root: &Path) {
+    let cleared = CacheManager::for_workspace(root).and_then(|manager| manager.clear());
+    match cleared {
+        Ok(()) => debug!(root = %root.display(), "Discovery cache invalidated"),
+        Err(e) => warn!(
+            root = %root.display(),
+            error = %e,
+            "Failed to invalidate discovery cache"
+        ),
+    }
+}
+
 #[cfg(test)]
 #[path = "discovery_tests.rs"]
 mod tests;

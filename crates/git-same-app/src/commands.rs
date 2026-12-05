@@ -1,5 +1,5 @@
 use git_same_core::auth::get_auth_for_provider;
-use git_same_core::cache::{CacheManager, DiscoveryCache};
+use git_same_core::cache::{invalidate_workspace_cache, CacheManager, DiscoveryCache};
 use git_same_core::checks::CheckResult;
 use git_same_core::config::workspace::tilde_collapse_path;
 use git_same_core::config::{
@@ -354,6 +354,16 @@ pub fn save_workspace(input: WorkspaceInput) -> Result<WorkspaceDetailDto, Strin
 
     // `save`/`delete` update the global registry, so both take the lock.
     with_config_lock(|| WorkspaceManager::save(&workspace)).map_err(error_string)?;
+
+    // The discovery cache holds only repos found under the previous orgs, so a
+    // sync that reused it would never clone a newly added org. A new workspace
+    // clears too: a re-added root may still hold an old cache.
+    let orgs_unchanged = previous
+        .as_ref()
+        .is_some_and(|previous| previous.orgs == workspace.orgs);
+    if !orgs_unchanged {
+        invalidate_workspace_cache(&workspace.root_path);
+    }
 
     if let Some(previous) = previous {
         if !same_path(&previous.root_path, &workspace.root_path) {

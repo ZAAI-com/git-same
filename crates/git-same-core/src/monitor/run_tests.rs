@@ -206,6 +206,21 @@ fn deadline_after_saturates_instead_of_panicking() {
 }
 
 #[test]
+fn interval_change_keeps_a_due_full_scan() {
+    let now = Instant::now();
+    let delay = Duration::from_secs(300);
+
+    // A REFRESH_ALL made the scan due before its reload changed the interval.
+    let due = now - Duration::from_secs(1);
+    assert_eq!(rescheduled_full_scan(due, now, delay), due);
+    assert_eq!(rescheduled_full_scan(now, now, delay), now);
+
+    // A scan still counting down restarts on the new interval.
+    let pending = now + Duration::from_secs(30);
+    assert_eq!(rescheduled_full_scan(pending, now, delay), now + delay);
+}
+
+#[test]
 fn repeated_full_requests_collapse_into_one_due_scan() {
     let now = Instant::now();
     let mut next_full_scan = now + Duration::from_secs(600);

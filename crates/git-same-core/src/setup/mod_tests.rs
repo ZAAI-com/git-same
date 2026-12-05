@@ -113,10 +113,59 @@ fn workspace_with_selected_orgs_replaces_only_orgs() {
 
 #[test]
 fn workspace_with_selected_orgs_rejects_empty_selection_and_non_edit_state() {
-    let ws = WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/ws"));
-    let state = SetupState::for_org_edit(ws, "token".to_string(), None);
+    let mut ws = WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/ws"));
+    ws.orgs = vec!["old".to_string()];
+    let mut state = SetupState::for_org_edit(ws, "token".to_string(), None);
+    state.apply_discovered_orgs(vec![discovered("old")]);
+    state.orgs[0].selected = false;
     assert!(workspace_with_selected_orgs(&state).is_err());
 
     let state = SetupState::new("~/Git-Same/GitHub");
+    assert!(workspace_with_selected_orgs(&state).is_err());
+}
+
+fn discovered(name: &str) -> OrgEntry {
+    OrgEntry {
+        name: name.to_string(),
+        repo_count: 1,
+        selected: true,
+    }
+}
+
+fn all_orgs_edit(discovered_orgs: Vec<OrgEntry>) -> SetupState {
+    let ws = WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/ws"));
+    assert!(ws.orgs.is_empty(), "an empty org list means every org");
+    let mut state = SetupState::for_org_edit(ws, "token".to_string(), None);
+    state.apply_discovered_orgs(discovered_orgs);
+    state
+}
+
+#[test]
+fn empty_org_list_stays_all_when_everything_stays_selected() {
+    let state = all_orgs_edit(vec![discovered("a"), discovered("b")]);
+    let updated = workspace_with_selected_orgs(&state).unwrap();
+    assert!(
+        updated.orgs.is_empty(),
+        "saving without changes must not freeze today's orgs"
+    );
+
+    // A user with only personal repos has no orgs to pick from.
+    let state = all_orgs_edit(Vec::new());
+    assert!(workspace_with_selected_orgs(&state)
+        .unwrap()
+        .orgs
+        .is_empty());
+}
+
+#[test]
+fn empty_org_list_becomes_explicit_after_deselecting_one() {
+    let mut state = all_orgs_edit(vec![discovered("a"), discovered("b")]);
+    state.orgs[1].selected = false;
+    let updated = workspace_with_selected_orgs(&state).unwrap();
+    assert_eq!(updated.orgs, vec!["a"]);
+
+    for org in &mut state.orgs {
+        org.selected = false;
+    }
     assert!(workspace_with_selected_orgs(&state).is_err());
 }
