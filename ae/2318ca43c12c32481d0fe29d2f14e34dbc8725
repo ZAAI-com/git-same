@@ -1,0 +1,19 @@
+.github/workflows/S2-Release-GitHub.yml
+  s_fec13513836084::t_125dcd288fa894 525
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ae2318ca43c12c32481d0fe29d2f14e34dbc8725",
+  "prompts": {},
+  "sessions": {
+    "s_fec13513836084": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "32128465-4d97-48b2-924d-614f7cea0723",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
