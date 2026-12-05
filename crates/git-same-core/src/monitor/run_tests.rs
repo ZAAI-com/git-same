@@ -272,19 +272,24 @@ fn repo_requests_join_the_flush_as_explicit() {
     );
 }
 
-/// Serializes the tests that install the global `BEFORE_JOB` hook.
+/// Serializes the tests that install the global `BEFORE_JOB` hook. These
+/// tests drive the loop through its Unix socket, so they are Unix-only.
+#[cfg(unix)]
 static JOB_HOOK_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// How long a held job waits for release at most. Far longer than any
 /// deadline the tests assert, so "returned in time" proves "did not wait".
+#[cfg(unix)]
 const JOB_HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Holds every scan job until the test releases it, and counts jobs.
+#[cfg(unix)]
 struct HeldJobs {
     started: Arc<std::sync::atomic::AtomicUsize>,
     release: std::sync::mpsc::Sender<()>,
 }
 
+#[cfg(unix)]
 impl HeldJobs {
     fn install() -> Self {
         let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -313,6 +318,7 @@ impl HeldJobs {
     }
 }
 
+#[cfg(unix)]
 impl Drop for HeldJobs {
     fn drop(&mut self) {
         *BEFORE_JOB.lock().unwrap() = None;
@@ -321,6 +327,7 @@ impl Drop for HeldJobs {
 
 /// Starts a foreground monitor with no workspaces in a short temp dir and
 /// returns its socket client, its stop switch, and its task.
+#[cfg(unix)]
 async fn start_monitor() -> (
     tempfile::TempDir,
     crate::ipc::UnixSocketClient,
@@ -358,6 +365,7 @@ async fn start_monitor() -> (
     (dir, crate::ipc::UnixSocketClient::new(socket), stop, task)
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_loop_answers_clients_while_a_scan_runs_and_reruns_once() {
     use crate::ipc::Reply;
@@ -400,6 +408,7 @@ async fn the_loop_answers_clients_while_a_scan_runs_and_reruns_once() {
         .unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_does_not_wait_for_a_running_scan() {
     let _serial = JOB_HOOK_LOCK.lock().await;
