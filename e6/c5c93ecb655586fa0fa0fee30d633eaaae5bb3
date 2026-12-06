@@ -1,0 +1,19 @@
+crates/git-same-core/src/setup/mod_tests.rs
+  s_1d726f93ac8495::t_ea068eda4b56bc 221-301
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e6c5c93ecb655586fa0fa0fee30d633eaaae5bb3",
+  "prompts": {},
+  "sessions": {
+    "s_1d726f93ac8495": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18b103f2-79bc-429c-b190-ca68c9168738",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
