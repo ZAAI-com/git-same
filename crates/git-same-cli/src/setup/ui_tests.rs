@@ -43,3 +43,21 @@ fn render_keeps_banner_visible_while_path_popup_is_open() {
     assert!(output.contains("Local Folder Navigator"));
     assert!(output.contains("██████╗"));
 }
+
+#[test]
+fn the_status_bar_offers_no_keys_while_saving() {
+    let mut state = SetupState::new("~/Git-Same/GitHub");
+    state.step = SetupStep::Confirm;
+    let idle = render_output(&state, 120, 40);
+    assert!(idle.contains("[Enter]") && idle.contains("[Esc]"));
+
+    state.request_save(git_same_core::setup::prepare_workspace_save(&state));
+    let saving = render_output(&state, 120, 40);
+    assert!(saving.contains("Saving workspace..."));
+    assert!(saving.contains("Save can't be cancelled"));
+    assert!(!saving.contains("[Enter]") && !saving.contains("[Esc]"));
+
+    state.quit_after_save = true;
+    let quitting = render_output(&state, 120, 40);
+    assert!(quitting.contains("Quits once saved") && quitting.contains("[q] Quit now"));
+}

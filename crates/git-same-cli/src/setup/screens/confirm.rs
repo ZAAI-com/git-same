@@ -81,10 +81,27 @@ pub fn render(state: &SetupState, frame: &mut Frame, area: Rect) {
         Style::default().fg(Color::DarkGray),
     )));
     info_lines.push(Line::raw(""));
-    info_lines.push(Line::from(Span::styled(
-        "  Press Enter to save and continue",
-        Style::default().fg(Color::Yellow),
-    )));
+    if state.is_saving() {
+        let spinner_char = crate::tui::widgets::spinner::frame(state.tick_count);
+        info_lines.push(Line::from(Span::styled(
+            format!("  {} Saving workspace...", spinner_char),
+            Style::default().fg(Color::Yellow),
+        )));
+        info_lines.push(Line::from(Span::styled(
+            format!("  {}", super::SAVE_WAIT_NOTE),
+            Style::default().fg(Color::DarkGray),
+        )));
+    } else if state.error_message.is_some() {
+        info_lines.push(Line::from(Span::styled(
+            "  Press Enter to try again",
+            Style::default().fg(Color::Yellow),
+        )));
+    } else {
+        info_lines.push(Line::from(Span::styled(
+            "  Press Enter to save and continue",
+            Style::default().fg(Color::Yellow),
+        )));
+    }
 
     if let Some(ref err) = state.error_message {
         info_lines.push(Line::raw(""));

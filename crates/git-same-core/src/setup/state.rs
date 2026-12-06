@@ -4,11 +4,11 @@ use crate::config::{WorkspaceConfig, WorkspaceProvider};
 use crate::types::ProviderKind;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Source of [`SetupState::auth_request`] numbers. One counter for the whole
-/// process, not one per wizard: a wizard that is closed and opened again is
-/// a new `SetupState`, and a check left over from the old one must not match
-/// the first request of the new one.
-static NEXT_AUTH_REQUEST: AtomicU64 = AtomicU64::new(1);
+/// Source of [`SetupState::auth_request`] and [`SetupState::save_request`]
+/// numbers. One counter for the whole process, not one per wizard: a wizard
+/// that is closed and opened again is a new `SetupState`, and an answer left
+/// over from the old one must not match the first request of the new one.
+static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 /// Which step of the wizard is active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +35,21 @@ pub struct OrgEntry {
     pub name: String,
     pub repo_count: usize,
     pub selected: bool,
+}
+
+/// A write the wizard asked for, copied out of the state when the user
+/// confirmed, so it can run on another thread. It holds no token.
+#[derive(Debug, Clone)]
+pub enum SetupSave {
+    /// Create the workspace the wizard describes.
+    Workspace {
+        base_path: String,
+        provider: WorkspaceProvider,
+        username: String,
+        orgs: Vec<String>,
+    },
+    /// Write a changed org selection onto the edited workspace.
+    Orgs { selected: Box<WorkspaceConfig> },
 }
 
 /// The outcome of the setup wizard.
@@ -126,6 +141,22 @@ pub struct SetupState {
     pub path_browse_show_hidden: bool,
     pub path_browse_error: Option<String>,
     pub path_browse_info: Option<String>,
+
+    // Saving (Confirm, and the org step of an org edit)
+    /// Number of the latest save that was asked for, 0 before the first. A
+    /// save answers one request: an answer for another number is dropped.
+    pub save_request: u64,
+    /// The save asked for and not yet started. A host takes it to start it,
+    /// so one request starts one write.
+    pub pending_save: Option<SetupSave>,
+    /// From the request until its answer is applied. A started write cannot
+    /// be cancelled, so the wizard ignores its keys meanwhile.
+    pub saving: bool,
+    /// A save went through: leaving the wizard now is `Completed`.
+    pub saved: bool,
+    /// The host quits once the running save has answered (the TUI's quit
+    /// key while saving). Pressing it again quits at once.
+    pub quit_after_save: bool,
 
     // General
     pub error_message: Option<String>,
@@ -249,6 +280,11 @@ impl SetupState {
             org_loading: false,
             org_discovery_in_progress: false,
             org_error: None,
+            save_request: 0,
+            pending_save: None,
+            saving: false,
+            saved: false,
+            quit_after_save: false,
             error_message: None,
             tick_count: 0,
             is_first_setup,
@@ -416,7 +452,44 @@ impl SetupState {
     /// answer back together with the [`Self::auth_request`] it was for.
     pub fn request_auth_check(&mut self) {
         self.auth_status = AuthStatus::Checking;
-        self.auth_request = NEXT_AUTH_REQUEST.fetch_add(1, Ordering::Relaxed);
+        self.auth_request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Ask for `save`. The host runs it off its key handler and hands the
+    /// answer back together with the [`Self::save_request`] it was for.
+    pub fn request_save(&mut self, save: SetupSave) {
+        self.error_message = None;
+        self.saving = true;
+        self.save_request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
+        self.pending_save = Some(save);
+    }
+
+    /// The save to start now, with its request number. `None` once taken.
+    pub fn take_pending_save(&mut self) -> Option<(u64, SetupSave)> {
+        self.pending_save
+            .take()
+            .map(|save| (self.save_request, save))
+    }
+
+    /// Whether a save was asked for and not started yet.
+    pub fn has_pending_save(&self) -> bool {
+        self.pending_save.is_some()
+    }
+
+    /// Whether a save was asked for and its answer is not applied yet.
+    pub fn is_saving(&self) -> bool {
+        self.saving
+    }
+
+    /// Close the wizard. After a save went through that is `Completed`,
+    /// however the user leaves, so the host takes over what was saved.
+    pub fn leave(&mut self) {
+        self.outcome = Some(if self.saved {
+            SetupOutcome::Completed
+        } else {
+            SetupOutcome::Cancelled
+        });
+        self.should_quit = true;
     }
 
     /// Move to the previous step.
@@ -424,15 +497,13 @@ impl SetupState {
         self.error_message = None;
         self.step = match self.step {
             SetupStep::Requirements => {
-                self.outcome = Some(SetupOutcome::Cancelled);
-                self.should_quit = true;
+                self.leave();
                 SetupStep::Requirements
             }
             SetupStep::SelectProvider => SetupStep::Requirements,
             SetupStep::Authenticate => SetupStep::SelectProvider,
             SetupStep::SelectOrgs if self.is_org_edit() => {
-                self.outcome = Some(SetupOutcome::Cancelled);
-                self.should_quit = true;
+                self.leave();
                 SetupStep::SelectOrgs
             }
             SetupStep::SelectOrgs => SetupStep::Authenticate,

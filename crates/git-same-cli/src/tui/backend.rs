@@ -11,7 +11,7 @@ use git_same_core::git::{FetchResult, GitOperations, PullResult, ShellGit};
 use git_same_core::operations::clone::CloneProgress;
 use git_same_core::operations::sync::SyncProgress;
 use git_same_core::provider::DiscoveryProgress;
-use git_same_core::setup::SetupAuthResult;
+use git_same_core::setup::{SetupAuthResult, SetupSave};
 use git_same_core::types::{OpSummary, OwnedRepo};
 use git_same_core::workflows::status_scan::scan_workspace_status;
 use git_same_core::workflows::sync_workspace::{
@@ -312,6 +312,23 @@ pub fn spawn_setup_auth(
     tokio::spawn(async move {
         let result = authenticate(ws_provider).await;
         let _ = tx.send(AppEvent::Backend(BackendMessage::SetupAuthFinished {
+            request,
+            result,
+        }));
+    });
+}
+
+/// Run the setup wizard's save for request number `request` without blocking
+/// the TUI event loop: the write waits for the config lock, which another
+/// git-same process can hold for seconds.
+///
+/// `spawn_blocking` directly: a task that only queued the work could be
+/// dropped at shutdown before it did, while a running blocking job is waited
+/// for, so a save that started always finishes.
+pub fn spawn_setup_save(save: SetupSave, request: u64, tx: UnboundedSender<AppEvent>) {
+    tokio::task::spawn_blocking(move || {
+        let result = git_same_core::setup::write_setup_save(save).map_err(|e| e.to_string());
+        let _ = tx.send(AppEvent::Backend(BackendMessage::SetupSaveFinished {
             request,
             result,
         }));

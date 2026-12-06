@@ -49,6 +49,12 @@ pub enum BackendMessage {
         request: u64,
         result: Result<SetupAuthResult, String>,
     },
+    /// The setup wizard's save for request number `request` is back (see
+    /// `SetupState::save_request`).
+    SetupSaveFinished {
+        request: u64,
+        result: Result<(), String>,
+    },
     /// The `last_synced` stamp of a finished sync was written, or failed.
     /// `Ok` carries the workspace as it is on disk now (boxed: it is far
     /// larger than any other message).

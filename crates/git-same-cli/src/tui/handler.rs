@@ -74,6 +74,7 @@ pub async fn handle_event(app: &mut App, event: AppEvent, backend_tx: &Unbounded
                             )));
                         });
                     }
+                    start_setup_save(setup, backend_tx);
                     // The auth step asked for its check: run it in the
                     // background, so "Checking" is drawn and keys still work.
                     if setup.step == SetupStep::Authenticate
@@ -184,19 +185,16 @@ async fn dispatch_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSender
     }
 
     // Global keybindings
-    if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-        app.should_quit = true;
-        return;
-    }
-
-    if key.code == KeyCode::Char('q') {
-        app.should_quit = true;
+    if (key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c'))
+        || key.code == KeyCode::Char('q')
+    {
+        request_quit(app);
         return;
     }
 
     // WorkspaceSetup handles its own screen-specific keys.
     if app.screen == Screen::WorkspaceSetup {
-        handle_setup_wizard_key(app, key).await;
+        handle_setup_wizard_key(app, key, backend_tx).await;
         return;
     }
 
@@ -230,12 +228,50 @@ async fn dispatch_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSender
     }
 }
 
-async fn handle_setup_wizard_key(app: &mut App, key: KeyEvent) {
+/// Quit, unless the setup wizard's save is running: a started write cannot
+/// be cancelled, so the first press quits once it has answered (a failed save
+/// keeps the app open to show why) and a second press quits at once.
+fn request_quit(app: &mut App) {
+    let setup = app
+        .setup_state
+        .as_mut()
+        .filter(|setup| app.screen == Screen::WorkspaceSetup && setup.is_saving());
+    match setup {
+        Some(setup) if !setup.quit_after_save => setup.quit_after_save = true,
+        _ => app.should_quit = true,
+    }
+}
+
+async fn handle_setup_wizard_key(
+    app: &mut App,
+    key: KeyEvent,
+    backend_tx: &UnboundedSender<AppEvent>,
+) {
     let Some(ref mut setup) = app.setup_state else {
         return;
     };
 
     crate::setup::handler::handle_key(setup, key).await;
+    // Started from the key, not only from the next tick: ticks only come
+    // after 100 ms without input.
+    start_setup_save(setup, backend_tx);
+    conclude_setup_wizard(app);
+}
+
+/// Start the save the wizard asked for, once, in the background.
+fn start_setup_save(setup: &mut SetupState, backend_tx: &UnboundedSender<AppEvent>) {
+    if let Some((request, save)) = setup.take_pending_save() {
+        super::backend::spawn_setup_save(save, request, backend_tx.clone());
+    }
+}
+
+/// Take over a wizard that has finished: a finished org edit returns to the
+/// Workspaces screen, a completed setup to the dashboard, a cancelled one to
+/// where it came from. Runs after keys and after a save's answer.
+fn conclude_setup_wizard(app: &mut App) {
+    let Some(ref setup) = app.setup_state else {
+        return;
+    };
 
     if setup.should_quit {
         let completed = matches!(setup.outcome, Some(SetupOutcome::Completed));
@@ -484,6 +520,22 @@ fn handle_backend_message(
         BackendMessage::SetupAuthFinished { request, result } => {
             if let Some(setup) = app.setup_state.as_mut() {
                 crate::setup::handler::apply_auth_result(setup, request, result);
+            }
+        }
+        BackendMessage::SetupSaveFinished { request, result } => {
+            let saved = result.is_ok();
+            let Some(setup) = app.setup_state.as_mut() else {
+                return;
+            };
+            if !crate::setup::handler::apply_save_result(setup, request, result) {
+                return;
+            }
+            let quit = std::mem::take(&mut setup.quit_after_save) && saved;
+            if app.screen == Screen::WorkspaceSetup {
+                conclude_setup_wizard(app);
+            }
+            if quit {
+                app.should_quit = true;
             }
         }
         BackendMessage::LastSyncedStamped { root, result } => match result {

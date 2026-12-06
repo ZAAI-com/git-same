@@ -5,18 +5,27 @@ use super::state::{
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use git_same_core::setup::{
-    authenticate_provider, discover_org_entries, save_workspace, save_workspace_orgs,
-    SetupAuthResult,
+    authenticate_provider, discover_org_entries, prepare_org_save, prepare_workspace_save,
+    run_setup_save, SetupAuthResult,
 };
 
 /// Handle a key event in the setup wizard.
 ///
 /// Returns true if the event triggered an async operation that should be awaited.
 pub async fn handle_key(state: &mut SetupState, key: KeyEvent) {
+    // A started write cannot be cancelled, so until its answer is in no key
+    // may leave or save again. The one exception is the synthetic key of the
+    // `gisa setup` loop, which runs the save now that "Saving" is on screen;
+    // the TUI runs it in the background and never sends this key.
+    if state.is_saving() {
+        if key.code == KeyCode::Null {
+            do_save(state).await;
+        }
+        return;
+    }
     // Global quit shortcuts
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-        state.outcome = Some(SetupOutcome::Cancelled);
-        state.should_quit = true;
+        state.leave();
         return;
     }
     let path_popup_active = state.step == SetupStep::SelectPath && state.path_browse_mode;
@@ -38,8 +47,7 @@ pub async fn handle_key(state: &mut SetupState, key: KeyEvent) {
         && key.code == KeyCode::Char('q')
         && !matches!(state.step, SetupStep::SelectPath | SetupStep::Requirements)
     {
-        state.outcome = Some(SetupOutcome::Cancelled);
-        state.should_quit = true;
+        state.leave();
         return;
     }
     if !path_popup_active
@@ -48,8 +56,7 @@ pub async fn handle_key(state: &mut SetupState, key: KeyEvent) {
         && key.modifiers == KeyModifiers::NONE
         && key.code == KeyCode::Esc
     {
-        state.outcome = Some(SetupOutcome::Cancelled);
-        state.should_quit = true;
+        state.leave();
         return;
     }
     if !path_popup_active
@@ -123,14 +130,7 @@ async fn handle_step_forward(state: &mut SetupState) {
             }
             confirm_path(state);
         }
-        SetupStep::Confirm => match save_workspace(state) {
-            Ok(()) => {
-                state.next_step();
-            }
-            Err(e) => {
-                state.error_message = Some(e.to_string());
-            }
-        },
+        SetupStep::Confirm => state.request_save(prepare_workspace_save(state)),
         SetupStep::Complete => {
             state.next_step();
         }
@@ -627,19 +627,63 @@ async fn handle_orgs(state: &mut SetupState, key: KeyEvent) {
     }
 }
 
-/// Leave the org step: save and finish when editing a workspace, else continue.
+/// Leave the org step: when editing a workspace, ask to save a changed
+/// selection (an unchanged one finishes at once), else continue.
 fn advance_from_orgs(state: &mut SetupState) {
     if !state.is_org_edit() {
         state.next_step();
         return;
     }
-    match save_workspace_orgs(state) {
-        Ok(()) => {
+    match prepare_org_save(state) {
+        Ok(Some(save)) => state.request_save(save),
+        Ok(None) => {
             state.outcome = Some(SetupOutcome::Completed);
             state.should_quit = true;
         }
         Err(e) => state.error_message = Some(e.to_string()),
     }
+}
+
+/// Run the save that was asked for and take over its answer. The `gisa
+/// setup` loop does this on its synthetic key; the TUI runs the save in the
+/// background and answers with `BackendMessage::SetupSaveFinished`.
+async fn do_save(state: &mut SetupState) {
+    let Some((request, save)) = state.take_pending_save() else {
+        return;
+    };
+    let result = run_setup_save(save).await;
+    apply_save_result(state, request, result);
+}
+
+/// Take over the answer of save number `request`, and return whether it was
+/// taken over. An answer for another request, or one that came twice, is
+/// dropped.
+///
+/// A saved org edit finishes the wizard; a saved new workspace moves on to
+/// the Complete step. A failed save shows its error and stays, so Enter asks
+/// again.
+pub(crate) fn apply_save_result(
+    state: &mut SetupState,
+    request: u64,
+    result: std::result::Result<(), String>,
+) -> bool {
+    if !state.saving || request != state.save_request {
+        return false;
+    }
+    state.saving = false;
+    match result {
+        Ok(()) => {
+            state.saved = true;
+            if state.is_org_edit() {
+                state.outcome = Some(SetupOutcome::Completed);
+                state.should_quit = true;
+            } else if state.step == SetupStep::Confirm {
+                state.next_step();
+            }
+        }
+        Err(e) => state.error_message = Some(e),
+    }
+    true
 }
 
 async fn do_discover_orgs(state: &mut SetupState) {
@@ -667,15 +711,10 @@ async fn do_discover_orgs(state: &mut SetupState) {
 fn handle_confirm(state: &mut SetupState, key: KeyEvent) {
     match key.code {
         KeyCode::Enter => {
-            // Save workspace config and advance to Complete screen
-            match save_workspace(state) {
-                Ok(()) => {
-                    state.next_step();
-                }
-                Err(e) => {
-                    state.error_message = Some(e.to_string());
-                }
-            }
+            // Ask for the save. It waits for the config lock, which another
+            // git-same process can hold for seconds, so the host runs it
+            // after drawing "Saving", not inside the key handler.
+            state.request_save(prepare_workspace_save(state));
         }
         KeyCode::Esc => {
             state.prev_step();

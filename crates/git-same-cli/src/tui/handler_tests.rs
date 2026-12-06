@@ -53,7 +53,13 @@ async fn setup_cancel_returns_to_previous_screen_when_present() {
     setup.step = crate::setup::state::SetupStep::SelectProvider;
     app.setup_state = Some(setup);
 
-    handle_setup_wizard_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)).await;
+    let (tx, _rx) = unbounded_channel();
+    handle_setup_wizard_key(
+        &mut app,
+        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+        &tx,
+    )
+    .await;
 
     assert!(app.setup_state.is_none());
     assert_eq!(app.screen, Screen::Workspaces);
@@ -70,7 +76,13 @@ async fn setup_cancel_without_history_quits() {
     setup.step = crate::setup::state::SetupStep::SelectProvider;
     app.setup_state = Some(setup);
 
-    handle_setup_wizard_key(&mut app, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)).await;
+    let (tx, _rx) = unbounded_channel();
+    handle_setup_wizard_key(
+        &mut app,
+        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+        &tx,
+    )
+    .await;
 
     assert!(app.setup_state.is_none());
     assert!(app.should_quit);
@@ -85,7 +97,13 @@ async fn setup_right_moves_to_next_step() {
     setup.step = SetupStep::SelectProvider;
     app.setup_state = Some(setup);
 
-    handle_setup_wizard_key(&mut app, KeyEvent::new(KeyCode::Right, KeyModifiers::NONE)).await;
+    let (tx, _rx) = unbounded_channel();
+    handle_setup_wizard_key(
+        &mut app,
+        KeyEvent::new(KeyCode::Right, KeyModifiers::NONE),
+        &tx,
+    )
+    .await;
 
     assert_eq!(
         app.setup_state.as_ref().map(|s| s.step),
@@ -997,4 +1015,276 @@ async fn a_new_wizard_auth_request_starts_at_once_and_outdates_the_old_answer() 
     handle_event(&mut app, second, &tx).await;
     let setup = app.setup_state.as_ref().unwrap();
     assert_eq!(setup.auth_status, AuthStatus::Success);
+}
+
+// ------------------------------------------------------- wizard saves
+
+fn terminal(code: KeyCode) -> AppEvent {
+    AppEvent::Terminal(KeyEvent::new(code, KeyModifiers::NONE))
+}
+
+async fn next_event(rx: &mut tokio::sync::mpsc::UnboundedReceiver<AppEvent>) -> AppEvent {
+    tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv())
+        .await
+        .expect("the background save reports back")
+        .expect("backend event")
+}
+
+/// The wizard's Confirm step, for a workspace at `root`.
+fn app_confirming(root: &std::path::Path) -> App {
+    let mut app = App::new(Config::default(), Vec::new(), false);
+    app.screen = Screen::WorkspaceSetup;
+    let mut setup = SetupState::new(&root.to_string_lossy());
+    setup.step = SetupStep::Confirm;
+    setup.username = Some("octocat".to_string());
+    app.setup_state = Some(setup);
+    app
+}
+
+/// A save that was asked for and started, without running anything.
+fn started_save(app: &mut App) -> u64 {
+    let setup = app.setup_state.as_mut().unwrap();
+    setup.request_save(git_same_core::setup::prepare_workspace_save(setup));
+    setup.take_pending_save().unwrap().0
+}
+
+/// A redirected config dir with a global config and a registered workspace
+/// with `orgs = ["acme"]`, and the TUI editing its orgs from the Workspaces
+/// screen with "labs" newly ticked.
+fn app_editing_orgs(dir: &std::path::Path) -> (App, std::path::PathBuf) {
+    use git_same_core::config::WorkspaceStore;
+    let global = dir.join("config.toml");
+    std::fs::write(&global, "[ui]\ncustom_folder_icon = false\n").unwrap();
+    let root = dir.join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut ws = WorkspaceConfig::new_from_root(&root);
+    ws.orgs = vec!["acme".to_string()];
+    WorkspaceStore::save_with_registry_config_path(&ws, &global).unwrap();
+    let held = WorkspaceStore::load(&root).unwrap();
+
+    let mut app = App::new(Config::default(), vec![held.clone()], false);
+    app.active_workspace = Some(held.clone());
+    app.orgs = vec!["acme".to_string()];
+    app.screen = Screen::Workspaces;
+    let mut setup = SetupState::for_org_edit(held, "token".to_string(), None);
+    setup.apply_discovered_orgs(vec![
+        OrgEntry {
+            name: "acme".to_string(),
+            repo_count: 1,
+            selected: true,
+        },
+        OrgEntry {
+            name: "labs".to_string(),
+            repo_count: 1,
+            selected: true,
+        },
+    ]);
+    let labs = setup.orgs.iter().position(|o| o.name == "labs").unwrap();
+    setup.orgs[labs].selected = true;
+    app.setup_state = Some(setup);
+    app.navigate_to(Screen::WorkspaceSetup);
+    let root = app.active_workspace.as_ref().unwrap().root_path.clone();
+    (app, root)
+}
+
+#[tokio::test]
+async fn wizard_save_runs_in_the_background_once_per_request() {
+    use git_same_core::config::WorkspaceStore;
+    let temp = tempfile::tempdir().unwrap();
+    let _config = crate::test_support::RedirectedConfig::to(temp.path()).await;
+    std::fs::write(
+        temp.path().join("config.toml"),
+        "[ui]\ncustom_folder_icon = false\n",
+    )
+    .unwrap();
+    let root = temp.path().join("new-ws");
+    let mut app = app_confirming(&root);
+    let (tx, mut rx) = unbounded_channel();
+
+    // Started from the key; the ticks after it start nothing more.
+    handle_event(&mut app, terminal(KeyCode::Enter), &tx).await;
+    handle_event(&mut app, AppEvent::Tick, &tx).await;
+    handle_event(&mut app, AppEvent::Tick, &tx).await;
+    let setup = app.setup_state.as_ref().unwrap();
+    assert!(setup.is_saving() && !setup.has_pending_save());
+
+    let answer = next_event(&mut rx).await;
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv())
+            .await
+            .is_err(),
+        "one request, one answer"
+    );
+    handle_event(&mut app, answer, &tx).await;
+    assert_eq!(app.setup_state.as_ref().unwrap().step, SetupStep::Complete);
+    assert!(WorkspaceStore::load(&root).is_ok());
+
+    // Leaving the Complete step after the save takes over the new workspace.
+    handle_event(&mut app, terminal(KeyCode::Esc), &tx).await;
+    assert!(app.setup_state.is_none());
+    assert_eq!(app.screen, Screen::Dashboard);
+    assert_eq!(app.workspaces.len(), 1);
+}
+
+#[tokio::test]
+async fn an_org_edit_finished_by_its_save_returns_to_workspaces_with_the_new_orgs() {
+    let temp = tempfile::tempdir().unwrap();
+    let _config = crate::test_support::RedirectedConfig::to(temp.path()).await;
+    let (mut app, _root) = app_editing_orgs(temp.path());
+    let (tx, mut rx) = unbounded_channel();
+
+    handle_event(&mut app, terminal(KeyCode::Enter), &tx).await;
+    assert_eq!(app.screen, Screen::WorkspaceSetup, "saving, not finished");
+    let answer = next_event(&mut rx).await;
+    handle_event(&mut app, answer, &tx).await;
+
+    assert!(app.setup_state.is_none());
+    assert_eq!(app.screen, Screen::Workspaces);
+    assert_eq!(
+        app.active_workspace.as_ref().unwrap().orgs,
+        vec!["acme", "labs"]
+    );
+    assert!(app.orgs.is_empty(), "what the old orgs found is dropped");
+}
+
+#[tokio::test]
+async fn keys_are_handled_while_the_save_waits_for_the_config_lock() {
+    use git_same_core::config::config_lock_path;
+    let temp = tempfile::tempdir().unwrap();
+    let _config = crate::test_support::RedirectedConfig::to(temp.path()).await;
+    let (mut app, _root) = app_editing_orgs(temp.path());
+    let (tx, mut rx) = unbounded_channel();
+
+    // Another git-same process holds the config lock.
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(config_lock_path(&temp.path().join("config.toml")))
+        .unwrap();
+    held.lock().unwrap();
+
+    handle_event(&mut app, terminal(KeyCode::Enter), &tx).await;
+    let selection = |app: &App| {
+        app.setup_state
+            .as_ref()
+            .unwrap()
+            .orgs
+            .iter()
+            .map(|o| o.selected)
+            .collect::<Vec<_>>()
+    };
+    let before = selection(&app);
+    for code in [
+        KeyCode::Esc,
+        KeyCode::Down,
+        KeyCode::Char(' '),
+        KeyCode::Enter,
+    ] {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            handle_event(&mut app, terminal(code), &tx),
+        )
+        .await
+        .expect("a key is handled while the save waits");
+        handle_event(&mut app, AppEvent::Tick, &tx).await;
+    }
+    assert_eq!(app.screen, Screen::WorkspaceSetup);
+    let setup = app.setup_state.as_ref().unwrap();
+    assert!(setup.is_saving());
+    assert_eq!(
+        selection(&app),
+        before,
+        "no key changes a selection being saved"
+    );
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv())
+            .await
+            .is_err(),
+        "the save waits for the lock"
+    );
+
+    drop(held);
+    let answer = next_event(&mut rx).await;
+    handle_event(&mut app, answer, &tx).await;
+    assert_eq!(app.screen, Screen::Workspaces);
+    assert_eq!(
+        app.active_workspace.as_ref().unwrap().orgs,
+        vec!["acme", "labs"]
+    );
+}
+
+#[test]
+fn a_failed_or_stale_save_answer_keeps_the_wizard_open() {
+    let mut app = app_confirming(std::path::Path::new("/tmp/git-same-never-written"));
+    let request = started_save(&mut app);
+    let (tx, _rx) = unbounded_channel();
+
+    let stale = BackendMessage::SetupSaveFinished {
+        request: request + 1,
+        result: Ok(()),
+    };
+    handle_backend_message(&mut app, stale, &tx);
+    assert!(app.setup_state.as_ref().unwrap().is_saving());
+
+    let failed = BackendMessage::SetupSaveFinished {
+        request,
+        result: Err("Another git-same process is changing the configuration".to_string()),
+    };
+    handle_backend_message(&mut app, failed, &tx);
+    assert_eq!(app.screen, Screen::WorkspaceSetup);
+    let setup = app.setup_state.as_ref().unwrap();
+    assert!(!setup.is_saving());
+    assert_eq!(setup.step, SetupStep::Confirm);
+    assert!(setup.error_message.as_deref().unwrap().contains("Another"));
+}
+
+#[tokio::test]
+async fn esc_while_saving_keeps_the_wizard() {
+    let mut app = app_confirming(std::path::Path::new("/tmp/git-same-never-written"));
+    let _request = started_save(&mut app);
+    let (tx, _rx) = unbounded_channel();
+
+    handle_event(&mut app, terminal(KeyCode::Esc), &tx).await;
+
+    assert_eq!(app.screen, Screen::WorkspaceSetup);
+    assert!(app.setup_state.as_ref().unwrap().is_saving());
+}
+
+#[tokio::test]
+async fn quitting_while_saving_waits_for_the_answer() {
+    let (tx, _rx) = unbounded_channel();
+    let answer = |request, result| BackendMessage::SetupSaveFinished { request, result };
+
+    // Quits once the save went through.
+    let mut app = app_confirming(std::path::Path::new("/tmp/git-same-never-written"));
+    let request = started_save(&mut app);
+    handle_event(&mut app, terminal(KeyCode::Char('q')), &tx).await;
+    assert!(!app.should_quit);
+    assert!(app.setup_state.as_ref().unwrap().quit_after_save);
+    handle_backend_message(&mut app, answer(request, Ok(())), &tx);
+    assert!(app.should_quit);
+
+    // Stays open to show why a save failed.
+    let mut app = app_confirming(std::path::Path::new("/tmp/git-same-never-written"));
+    let request = started_save(&mut app);
+    handle_event(
+        &mut app,
+        AppEvent::Terminal(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+        &tx,
+    )
+    .await;
+    handle_backend_message(&mut app, answer(request, Err("busy".to_string())), &tx);
+    assert!(!app.should_quit);
+    let setup = app.setup_state.as_ref().unwrap();
+    assert!(!setup.quit_after_save);
+    assert_eq!(setup.error_message.as_deref(), Some("busy"));
+
+    // A second press quits at once.
+    let mut app = app_confirming(std::path::Path::new("/tmp/git-same-never-written"));
+    let _request = started_save(&mut app);
+    handle_event(&mut app, terminal(KeyCode::Char('q')), &tx).await;
+    handle_event(&mut app, terminal(KeyCode::Char('q')), &tx).await;
+    assert!(app.should_quit);
 }

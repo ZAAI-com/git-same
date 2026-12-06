@@ -96,6 +96,25 @@ async fn run_wizard(
             continue;
         }
 
+        // A save was asked for: "Saving" is drawn above, now run it. Keys
+        // typed while it waited are dropped, as the TUI ignores them while
+        // saving. Tested on the pending save, not on `is_saving`: after the
+        // synthetic key there is none, so this cannot spin.
+        if state.has_pending_save() {
+            handler::handle_key(
+                state,
+                crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Null,
+                    crossterm::event::KeyModifiers::NONE,
+                ),
+            )
+            .await;
+            while crossterm::event::poll(Duration::ZERO)? {
+                let _ = crossterm::event::read();
+            }
+            continue;
+        }
+
         // The auth step asked for its check: "Checking" is drawn above, now
         // run it. Same synthetic key as the org discovery below.
         if state.step == SetupStep::Authenticate && state.auth_status == AuthStatus::Checking {

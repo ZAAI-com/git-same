@@ -343,3 +343,112 @@ fn save_workspace_orgs_ignores_the_order_of_an_unchanged_selection() {
     );
     assert!(cache.exists(), "the same orgs keep their discovery cache");
 }
+
+#[test]
+fn prepare_org_save_asks_only_for_a_changed_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ws, _global) = saved_workspace(tmp.path());
+
+    // Unchanged, also when listed in another order: no write at all.
+    let mut state = SetupState::for_org_edit(ws.clone(), "token".to_string(), None);
+    state.apply_discovered_orgs(vec![discovered("old")]);
+    assert!(prepare_org_save(&state).unwrap().is_none());
+
+    let state = edit_adding_new_org(ws.clone());
+    match prepare_org_save(&state).unwrap() {
+        Some(SetupSave::Orgs { selected }) => {
+            assert_eq!(selected.orgs, vec!["new", "old"]);
+            assert_eq!(selected.root_path, ws.root_path);
+        }
+        other => panic!("expected an org save, got {other:?}"),
+    }
+
+    let mut state = edit_adding_new_org(ws);
+    for org in &mut state.orgs {
+        org.selected = false;
+    }
+    assert!(prepare_org_save(&state).is_err());
+}
+
+#[test]
+fn prepare_workspace_save_copies_what_the_write_needs() {
+    let mut state = SetupState::new("~/Git-Same/GitHub");
+    state.username = Some("octocat".to_string());
+    state.orgs = vec![discovered("acme"), discovered("labs")];
+    state.orgs[1].selected = false;
+
+    match prepare_workspace_save(&state) {
+        SetupSave::Workspace {
+            base_path,
+            provider,
+            username,
+            orgs,
+        } => {
+            assert_eq!(base_path, "~/Git-Same/GitHub");
+            assert_eq!(provider.kind, state.selected_provider());
+            assert_eq!(username, "octocat");
+            assert_eq!(orgs, vec!["acme"]);
+        }
+        other => panic!("expected a workspace save, got {other:?}"),
+    }
+}
+
+#[test]
+fn write_setup_save_creates_and_registers_a_new_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let _config = crate::test_support::RedirectedConfigDir::to(tmp.path());
+    std::fs::write(
+        tmp.path().join("config.toml"),
+        "[ui]\ncustom_folder_icon = false\n",
+    )
+    .unwrap();
+    let root = tmp.path().join("new-ws");
+
+    write_setup_save(SetupSave::Workspace {
+        base_path: root.to_string_lossy().into_owned(),
+        provider: WorkspaceProvider::default(),
+        username: "octocat".to_string(),
+        orgs: vec!["acme".to_string()],
+    })
+    .unwrap();
+
+    let saved = WorkspaceStore::load(&root).unwrap();
+    assert_eq!(saved.username, "octocat");
+    assert_eq!(saved.orgs, vec!["acme"]);
+    let global = Config::load().unwrap();
+    assert_eq!(global.workspaces.len(), 1);
+    assert!(
+        tmp.path().join("config.lock").exists(),
+        "written under the lock"
+    );
+}
+
+#[test]
+fn write_setup_save_of_an_org_edit_keeps_the_disk_state_and_drops_the_cache() {
+    let tmp = tempfile::tempdir().unwrap();
+    let _config = crate::test_support::RedirectedConfigDir::to(tmp.path());
+    let (ws, _global) = saved_workspace(tmp.path());
+    let root = ws.root_path.clone();
+    let state = edit_adding_new_org(ws);
+    WorkspaceStore::update(&root, |on_disk| {
+        on_disk.last_synced = Some("2026-12-06T10:00:00+00:00".to_string());
+    })
+    .unwrap();
+    let cache = write_cache_file(&root);
+
+    let save = prepare_org_save(&state)
+        .unwrap()
+        .expect("a changed selection");
+    write_setup_save(save).unwrap();
+
+    let saved = WorkspaceStore::load(&root).unwrap();
+    assert_eq!(saved.orgs, vec!["new", "old"]);
+    assert_eq!(
+        saved.last_synced.as_deref(),
+        Some("2026-12-06T10:00:00+00:00")
+    );
+    assert!(
+        !cache.exists(),
+        "the cache invalidation is part of the save"
+    );
+}

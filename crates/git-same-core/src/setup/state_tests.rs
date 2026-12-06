@@ -288,3 +288,61 @@ fn build_workspace_provider_without_edit_uses_wizard_choice() {
     assert_eq!(provider.kind, state.selected_provider());
     assert!(provider.api_url.is_none());
 }
+
+fn org_save() -> SetupSave {
+    SetupSave::Orgs {
+        selected: Box::new(WorkspaceConfig::new_from_root(std::path::Path::new(
+            "/tmp/ws",
+        ))),
+    }
+}
+
+#[test]
+fn request_save_clears_the_error_and_numbers_each_request() {
+    let mut state = SetupState::new("~/Git-Same/GitHub");
+    state.error_message = Some("Another git-same process is busy".to_string());
+
+    state.request_save(org_save());
+
+    assert!(state.is_saving() && state.has_pending_save());
+    assert!(state.error_message.is_none());
+    let first = state.save_request;
+    let mut other = SetupState::new("~/Git-Same/GitHub");
+    other.request_save(org_save());
+    assert!(first > 0 && other.save_request != first);
+}
+
+#[test]
+fn a_pending_save_is_taken_once_and_stays_saving() {
+    let mut state = SetupState::new("~/Git-Same/GitHub");
+    state.request_save(org_save());
+    let request = state.save_request;
+
+    let (taken, _) = state.take_pending_save().expect("the requested save");
+    assert_eq!(taken, request);
+    assert!(state.take_pending_save().is_none());
+    assert!(!state.has_pending_save());
+    assert!(state.is_saving(), "saving until the answer is applied");
+}
+
+#[test]
+fn leaving_after_a_save_completes_and_before_it_cancels() {
+    let mut state = SetupState::new("~/Git-Same/GitHub");
+    state.leave();
+    assert!(matches!(state.outcome, Some(SetupOutcome::Cancelled)));
+    assert!(state.should_quit);
+
+    let mut state = SetupState::new("~/Git-Same/GitHub");
+    state.saved = true;
+    state.leave();
+    assert!(matches!(state.outcome, Some(SetupOutcome::Completed)));
+
+    let mut state = SetupState::for_org_edit(
+        WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/ws")),
+        "token".to_string(),
+        None,
+    );
+    state.saved = true;
+    state.prev_step();
+    assert!(matches!(state.outcome, Some(SetupOutcome::Completed)));
+}

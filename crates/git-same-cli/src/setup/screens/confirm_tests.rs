@@ -56,6 +56,17 @@ fn render_confirm_shows_inline_error_when_present() {
     state.error_message = Some("Unable to write config".to_string());
 
     let output = render_output(&state);
-    assert!(output.contains("Press Enter to save and continue"));
+    assert!(output.contains("Press Enter to try again"));
     assert!(output.contains("Error: Unable to write config"));
+}
+
+#[test]
+fn render_confirm_shows_the_save_in_progress_and_no_enter_hint() {
+    let mut state = SetupState::new("~/Git-Same/GitHub");
+    state.request_save(git_same_core::setup::prepare_workspace_save(&state));
+
+    let output = render_output(&state);
+    assert!(output.contains("Saving workspace..."));
+    assert!(output.contains("Waits up to 20 s"));
+    assert!(!output.contains("Press Enter"));
 }

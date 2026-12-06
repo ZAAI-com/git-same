@@ -49,7 +49,17 @@ pub fn render(state: &SetupState, frame: &mut Frame, area: Rect) {
             ),
         ]));
     }
-    if let Some(ref err) = state.error_message {
+    if state.is_saving() {
+        let spinner_char = crate::tui::widgets::spinner::frame(state.tick_count);
+        lines.push(Line::from(Span::styled(
+            format!("  {} Saving organizations...", spinner_char),
+            Style::default().fg(Color::Yellow),
+        )));
+        lines.push(Line::from(Span::styled(
+            format!("  {}", super::SAVE_WAIT_NOTE),
+            Style::default().fg(Color::DarkGray),
+        )));
+    } else if let Some(ref err) = state.error_message {
         lines.push(Line::from(Span::styled(
             format!("  Error: {}", err),
             Style::default().fg(Color::Red),

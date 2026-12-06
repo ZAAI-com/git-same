@@ -15,7 +15,7 @@ use crate::errors::{AppError, Result};
 use crate::provider::create_provider;
 pub use state::{
     tilde_collapse, AuthStatus, OrgEntry, PathBrowseEntry, PathSuggestion, ProviderChoice,
-    SetupOutcome, SetupState, SetupStep,
+    SetupOutcome, SetupSave, SetupState, SetupStep,
 };
 
 /// Authentication result for setup hosts.
@@ -127,27 +127,65 @@ pub fn workspace_with_selected_orgs(state: &SetupState) -> Result<WorkspaceConfi
     Ok(ws)
 }
 
-/// Persists the org selection of the workspace being edited.
-///
-/// Only the orgs are written, and onto the workspace as it is on disk now,
-/// not onto the snapshot taken when the picker opened: a sync that finished
-/// meanwhile has stamped `last_synced`, and the app may have changed filters.
-/// A selection left as it was (in any order) writes nothing at all.
-///
-/// A changed selection also drops the workspace's discovery cache: it only
-/// holds repos found under the old orgs, so a sync that reused it would never
-/// clone a newly added org.
-pub fn save_workspace_orgs(state: &SetupState) -> Result<()> {
-    // Decided before the lock: an unchanged selection needs no writer.
-    let Some(selected) = changed_org_selection(state)? else {
-        return Ok(());
-    };
-    let global_config_path = Config::default_path()?;
-    with_config_lock(|| write_org_selection(&selected, &global_config_path))
+/// The save that confirming an org edit asks for, or `None` when the
+/// selection is the one the picker opened with (in any order): that needs no
+/// write and no lock. "Select at least one organization" comes back as an
+/// error at once, before anything is asked for. Pure: runs in the key handler.
+pub fn prepare_org_save(state: &SetupState) -> Result<Option<SetupSave>> {
+    Ok(
+        changed_org_selection(state)?.map(|selected| SetupSave::Orgs {
+            selected: Box::new(selected),
+        }),
+    )
 }
 
-/// [`save_workspace_orgs`] against a specific global config file, without
-/// the config lock.
+/// The save that confirming a new workspace asks for. Pure: runs in the key
+/// handler, and copies everything the write needs out of the state.
+pub fn prepare_workspace_save(state: &SetupState) -> SetupSave {
+    SetupSave::Workspace {
+        base_path: state.base_path.clone(),
+        provider: state.build_workspace_provider(),
+        username: state.username.clone().unwrap_or_default(),
+        orgs: state.selected_orgs(),
+    }
+}
+
+/// Runs a save the wizard asked for. Blocking: it waits for the config lock,
+/// which another git-same process can hold for seconds, so a host with a
+/// screen runs it off its event loop. Takes the lock once; never call it from
+/// inside another locked operation.
+///
+/// An org edit writes only the orgs, onto the workspace as it is on disk
+/// now, not onto the snapshot taken when the picker opened: a sync that
+/// finished meanwhile has stamped `last_synced`, and the app may have changed
+/// filters. It also drops the workspace's discovery cache, which only holds
+/// repos found under the old orgs, so a sync that reused it would never
+/// clone a newly added org.
+pub fn write_setup_save(save: SetupSave) -> Result<()> {
+    match save {
+        SetupSave::Workspace {
+            base_path,
+            provider,
+            username,
+            orgs,
+        } => write_new_workspace(&base_path, provider, username, orgs),
+        SetupSave::Orgs { selected } => {
+            let global_config_path = Config::default_path()?;
+            with_config_lock(|| write_org_selection(&selected, &global_config_path))
+        }
+    }
+}
+
+/// [`write_setup_save`] on the blocking pool, for a host that awaits it.
+pub async fn run_setup_save(save: SetupSave) -> std::result::Result<(), String> {
+    match tokio::task::spawn_blocking(move || write_setup_save(save)).await {
+        Ok(result) => result.map_err(|e| e.to_string()),
+        Err(e) => Err(format!("Save task failed: {}", e)),
+    }
+}
+
+/// An org edit's save against a specific global config file, without the
+/// config lock.
 #[cfg(test)]
 fn save_workspace_orgs_at(state: &SetupState, global_config_path: &std::path::Path) -> Result<()> {
     match changed_org_selection(state)? {
@@ -201,9 +239,15 @@ fn same_orgs(left: &[String], right: &[String]) -> bool {
     left == right
 }
 
-/// Persists the workspace represented by setup state.
-pub fn save_workspace(state: &SetupState) -> Result<()> {
-    let expanded = shellexpand::tilde(&state.base_path);
+/// Creates the workspace a finished wizard describes: its root, its config,
+/// its registry entry, and the folder icon.
+fn write_new_workspace(
+    base_path: &str,
+    provider: WorkspaceProvider,
+    username: String,
+    orgs: Vec<String>,
+) -> Result<()> {
+    let expanded = shellexpand::tilde(base_path);
     let root = std::path::Path::new(expanded.as_ref());
     std::fs::create_dir_all(root).map_err(|e| {
         AppError::config(format!(
@@ -215,9 +259,9 @@ pub fn save_workspace(state: &SetupState) -> Result<()> {
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
 
     let mut ws = WorkspaceConfig::new_from_root(&root);
-    ws.provider = state.build_workspace_provider();
-    ws.username = state.username.clone().unwrap_or_default();
-    ws.orgs = state.selected_orgs();
+    ws.provider = provider;
+    ws.username = username;
+    ws.orgs = orgs;
 
     with_config_lock(|| WorkspaceManager::save(&ws))?;
 

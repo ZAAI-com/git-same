@@ -241,3 +241,18 @@ fn render_shows_a_save_error() {
     state.error_message = Some("Select at least one organization".to_string());
     assert!(render_output(&state).contains("Error: Select at least one organization"));
 }
+
+#[test]
+fn render_shows_an_org_save_in_progress() {
+    let ws =
+        git_same_core::config::WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/ws-edit"));
+    let mut state = SetupState::for_org_edit(ws.clone(), "token".to_string(), None);
+    state.org_loading = false;
+    state.request_save(git_same_core::setup::SetupSave::Orgs {
+        selected: Box::new(ws),
+    });
+
+    let output = render_output(&state);
+    assert!(output.contains("Saving organizations..."));
+    assert!(output.contains("Waits up to 20 s"));
+}

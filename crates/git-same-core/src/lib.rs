@@ -113,9 +113,9 @@ pub mod prelude {
     };
     pub use crate::setup::{
         apply_requirements_check_results, authenticate_provider, discover_org_entries,
-        maybe_start_requirements_checks, run_requirements_checks, save_workspace, AuthStatus,
+        maybe_start_requirements_checks, run_requirements_checks, write_setup_save, AuthStatus,
         OrgEntry, PathBrowseEntry, PathSuggestion, ProviderChoice, SetupAuthResult, SetupOutcome,
-        SetupState, SetupStep,
+        SetupSave, SetupState, SetupStep,
     };
     pub use crate::types::{
         ActionPlan, OpResult, OpSummary, Org, OwnedRepo, ProviderKind, Repo, RepoEntry,

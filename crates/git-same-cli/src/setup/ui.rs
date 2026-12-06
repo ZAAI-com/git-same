@@ -374,6 +374,32 @@ fn render_status_bar(state: &SetupState, frame: &mut Frame, area: Rect) {
         ],
     };
 
+    // A started save cannot be cancelled: no key does anything until it has
+    // answered, so none is offered.
+    let (top_center, bottom_left, bottom_right) = if state.is_saving() {
+        let saving = if state.is_org_edit() {
+            "Saving organizations..."
+        } else {
+            "Saving workspace..."
+        };
+        let top = if state.quit_after_save {
+            vec![
+                Span::styled("Quits once saved  ", yellow),
+                Span::styled("[q]", blue),
+                Span::styled(" Quit now", dim),
+            ]
+        } else {
+            vec![Span::styled(saving, yellow)]
+        };
+        (
+            top,
+            vec![Span::styled("Save can't be cancelled", dim)],
+            Vec::new(),
+        )
+    } else {
+        (top_center, bottom_left, bottom_right)
+    };
+
     let rows = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).split(area);
     let step_num = state.step_number();
     let step_text = if step_num > 0 && !state.is_org_edit() {

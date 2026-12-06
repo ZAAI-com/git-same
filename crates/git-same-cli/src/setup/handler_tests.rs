@@ -913,3 +913,205 @@ async fn an_abandoned_auth_check_cannot_answer_a_new_request() {
     assert_eq!(state.auth_status, AuthStatus::Success);
     assert_eq!(state.auth_token.as_deref(), Some("token"));
 }
+
+fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+/// The Confirm step of a wizard that would create a workspace at `root`.
+fn confirm_state(root: &std::path::Path) -> SetupState {
+    let mut state = SetupState::new(&root.to_string_lossy());
+    state.step = SetupStep::Confirm;
+    state.username = Some("octocat".to_string());
+    state
+}
+
+/// An org edit of a workspace with `orgs`, after discovery found `found`.
+fn org_edit_of(orgs: &[&str], found: &[&str]) -> SetupState {
+    let mut ws = git_same_core::config::WorkspaceConfig::new_from_root(std::path::Path::new(
+        "/tmp/git-same-org-edit",
+    ));
+    ws.orgs = orgs.iter().map(ToString::to_string).collect();
+    let mut state = SetupState::for_org_edit(ws, "token".to_string(), None);
+    state.apply_discovered_orgs(
+        found
+            .iter()
+            .map(|name| git_same_core::setup::OrgEntry {
+                name: name.to_string(),
+                repo_count: 1,
+                selected: true,
+            })
+            .collect(),
+    );
+    state
+}
+
+/// The host started the save that was asked for and its answer is not back.
+async fn confirm_and_start(state: &mut SetupState) -> u64 {
+    handle_key(state, key(KeyCode::Enter)).await;
+    let (request, _) = state.take_pending_save().expect("a save was asked for");
+    request
+}
+
+#[tokio::test]
+async fn confirm_asks_for_the_save_without_writing() {
+    for ask in [KeyCode::Enter, KeyCode::Right] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("new-ws");
+        let mut state = confirm_state(&root);
+
+        handle_key(&mut state, key(ask)).await;
+
+        assert!(state.is_saving() && state.has_pending_save());
+        assert_ne!(state.save_request, 0, "the save is a numbered request");
+        assert_eq!(state.step, SetupStep::Confirm);
+        assert!(!root.exists(), "nothing is written inside the key handler");
+    }
+}
+
+#[tokio::test]
+async fn no_key_leaves_or_saves_again_while_a_save_runs() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut state = confirm_state(&temp.path().join("ws"));
+    let request = confirm_and_start(&mut state).await;
+
+    for pressed in [
+        key(KeyCode::Enter),
+        key(KeyCode::Right),
+        key(KeyCode::Left),
+        key(KeyCode::Esc),
+        key(KeyCode::Char('q')),
+        key(KeyCode::Char(' ')),
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+    ] {
+        handle_key(&mut state, pressed).await;
+        assert_eq!(state.save_request, request, "{pressed:?} saved again");
+        assert!(state.is_saving() && !state.has_pending_save());
+        assert!(!state.should_quit, "{pressed:?} left during the save");
+        assert_eq!(state.step, SetupStep::Confirm);
+    }
+}
+
+#[tokio::test]
+async fn a_save_answer_is_taken_once_and_only_for_its_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut state = confirm_state(&temp.path().join("ws"));
+    let request = confirm_and_start(&mut state).await;
+
+    assert!(!apply_save_result(&mut state, request + 1, Ok(())));
+    assert!(state.is_saving());
+
+    assert!(apply_save_result(&mut state, request, Ok(())));
+    assert_eq!(state.step, SetupStep::Complete);
+    assert!(state.saved && !state.is_saving());
+
+    assert!(!apply_save_result(&mut state, request, Ok(())));
+    assert_eq!(state.step, SetupStep::Complete);
+}
+
+#[tokio::test]
+async fn a_failed_save_shows_why_and_enter_asks_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut state = confirm_state(&temp.path().join("ws"));
+    let request = confirm_and_start(&mut state).await;
+    let busy = "Another git-same process is changing the configuration";
+
+    assert!(apply_save_result(
+        &mut state,
+        request,
+        Err(busy.to_string())
+    ));
+
+    assert!(!state.is_saving() && !state.saved);
+    assert_eq!(state.step, SetupStep::Confirm);
+    assert_eq!(state.error_message.as_deref(), Some(busy));
+
+    handle_key(&mut state, key(KeyCode::Enter)).await;
+    assert!(state.is_saving() && state.has_pending_save());
+    assert_ne!(state.save_request, request, "a retry is a new request");
+    assert!(state.error_message.is_none());
+}
+
+#[tokio::test]
+async fn an_org_edit_asks_for_a_changed_selection_and_finishes_on_its_answer() {
+    let mut state = org_edit_of(&["a"], &["a", "b"]);
+    let b = state.orgs.iter().position(|org| org.name == "b").unwrap();
+    state.orgs[b].selected = true;
+
+    handle_key(&mut state, key(KeyCode::Enter)).await;
+    assert!(state.is_saving(), "a changed selection is saved");
+    assert!(!state.should_quit);
+    let (request, save) = state.take_pending_save().unwrap();
+    match save {
+        git_same_core::setup::SetupSave::Orgs { selected } => {
+            assert_eq!(selected.orgs, vec!["a", "b"]);
+        }
+        other => panic!("expected an org save, got {other:?}"),
+    }
+
+    assert!(apply_save_result(&mut state, request, Ok(())));
+    assert!(state.should_quit);
+    assert!(matches!(state.outcome, Some(SetupOutcome::Completed)));
+}
+
+#[tokio::test]
+async fn an_unchanged_org_selection_finishes_without_a_save() {
+    let mut state = org_edit_of(&["a"], &["a", "b"]);
+
+    handle_key(&mut state, key(KeyCode::Enter)).await;
+
+    assert!(!state.is_saving() && !state.has_pending_save());
+    assert!(state.should_quit);
+    assert!(matches!(state.outcome, Some(SetupOutcome::Completed)));
+}
+
+#[tokio::test]
+async fn leaving_after_a_save_counts_as_completed() {
+    for leave in [
+        key(KeyCode::Esc),
+        key(KeyCode::Char('q')),
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut state = confirm_state(&temp.path().join("ws"));
+        let request = confirm_and_start(&mut state).await;
+        assert!(apply_save_result(&mut state, request, Ok(())));
+
+        handle_key(&mut state, leave).await;
+
+        assert!(state.should_quit);
+        assert!(
+            matches!(state.outcome, Some(SetupOutcome::Completed)),
+            "{leave:?} after the save reported {:?}",
+            state.outcome
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_null_key_runs_the_requested_save() {
+    let temp = tempfile::tempdir().unwrap();
+    let _config = crate::test_support::RedirectedConfig::to(temp.path()).await;
+    let root = temp.path().join("new-ws");
+
+    // Without a global config the save fails and says so.
+    let mut state = confirm_state(&root);
+    handle_key(&mut state, key(KeyCode::Enter)).await;
+    handle_key(&mut state, key(KeyCode::Null)).await;
+    assert!(!state.is_saving());
+    assert_eq!(state.step, SetupStep::Confirm);
+    let error = state.error_message.clone().unwrap_or_default();
+    assert!(error.contains("gisa init"), "{error}");
+
+    std::fs::write(
+        temp.path().join("config.toml"),
+        "[ui]\ncustom_folder_icon = false\n",
+    )
+    .unwrap();
+    handle_key(&mut state, key(KeyCode::Enter)).await;
+    handle_key(&mut state, key(KeyCode::Null)).await;
+    assert_eq!(state.step, SetupStep::Complete);
+    assert!(state.saved);
+    let saved = git_same_core::config::WorkspaceStore::load(&root).unwrap();
+    assert_eq!(saved.username, "octocat");
+}
