@@ -35,6 +35,10 @@ toml_edit = { workspace = true }
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
 
+# Only `Config::default_path` off macOS uses it (macOS pins ~/.config/git-same).
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+directories = { workspace = true }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSData", "NSString"] }
