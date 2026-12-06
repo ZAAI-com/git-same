@@ -205,13 +205,31 @@ fn write_atomic(path: &Path, json: &str) -> Result<(), AppError> {
 /// exception. After Phase B.5, the monitor writes to the group container
 /// directly; this helper makes any tool that hardcoded the legacy socket path
 /// continue to work via symlink redirection.
+///
+/// Only a monitor on the real default IPC dir repoints the legacy link. One
+/// started on any other dir (a test's temp dir, a custom `ipc_dir`) leaves it
+/// alone: the legacy path lives in the user's real config dir, and pointing
+/// it at a temp dir left it dangling once that dir was deleted.
 #[cfg(target_os = "macos")]
 pub fn ensure_legacy_symlinks(group_dir: &Path) -> Result<(), AppError> {
+    let Ok(default) = super::IpcConfig::default_path() else {
+        return Ok(());
+    };
+    if !owns_legacy_links(group_dir, &default.dir) {
+        return Ok(());
+    }
     let legacy_dir = match super::IpcConfig::legacy_default_path() {
         Ok(cfg) => cfg.dir,
         Err(_) => return Ok(()),
     };
     ensure_legacy_symlinks_in(&legacy_dir, group_dir)
+}
+
+/// Whether a monitor on `group_dir` may repoint the legacy links, which
+/// belong to the monitor on the platform-default IPC dir `default_dir`.
+#[cfg(target_os = "macos")]
+fn owns_legacy_links(group_dir: &Path, default_dir: &Path) -> bool {
+    group_dir == default_dir
 }
 
 /// Core of [`ensure_legacy_symlinks`] with the legacy dir passed in, so tests

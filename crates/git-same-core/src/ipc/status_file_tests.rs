@@ -242,6 +242,13 @@ mod symlink_helper {
     }
 
     #[test]
+    fn only_the_default_ipc_dir_owns_the_legacy_links() {
+        let default = Path::new("/Users/u/Library/Group Containers/g");
+        assert!(owns_legacy_links(default, default));
+        assert!(!owns_legacy_links(Path::new("/tmp/gsmAbc123/ipc"), default));
+    }
+
+    #[test]
     fn creates_fresh_symlink_when_no_legacy_file_exists() {
         let (_root, legacy, group) = dirs();
         let legacy_file = legacy.join("status.json");
