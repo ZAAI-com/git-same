@@ -7,7 +7,7 @@
 
 use crate::api::{AmbientUpgradeCache, OwnerTypeCache};
 use crate::config::{Config, WorkspaceConfig, WorkspaceStore};
-use crate::discovery::{find_git_repos, DiscoveryOrchestrator};
+use crate::discovery::{find_git_repos_until, DiscoveryOrchestrator};
 use crate::errors::Result;
 use crate::git::GitOperations;
 use crate::types::finder_status::{
@@ -248,7 +248,15 @@ impl<'a> RepoScanService<'a> {
         }
 
         let exclude: HashSet<String> = self.config.finder.exclude_dirs.iter().cloned().collect();
-        let ambient_paths = find_git_repos(&scan_roots, self.config.finder.max_depth, &exclude);
+        // The walk can take many seconds on a large root, so it watches the
+        // cancel flag itself. A cancelled walk is incomplete and not used.
+        let ambient_paths =
+            find_git_repos_until(&scan_roots, self.config.finder.max_depth, &exclude, &|| {
+                self.is_cancelled()
+            });
+        if self.is_cancelled() {
+            return;
+        }
 
         // Dedupe against already-emitted workspace repos (canonical form).
         let workspace_paths: HashSet<PathBuf> = status
