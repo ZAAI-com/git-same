@@ -352,3 +352,70 @@ fn save_restores_existing_workspace_config_when_registry_update_fails() {
         assert!(dot_dir.exists());
     });
 }
+
+/// A workspace with these orgs, saved through its own global config file in
+/// `dir`, so no test environment is needed.
+fn saved_workspace(dir: &Path, orgs: &[&str]) -> WorkspaceConfig {
+    let global = dir.join("config.toml");
+    std::fs::write(&global, crate::config::Config::default_toml()).unwrap();
+    let root = dir.join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut ws = WorkspaceConfig::new_from_root(&root);
+    ws.orgs = orgs.iter().map(|org| org.to_string()).collect();
+    WorkspaceStore::save_with_registry_config_path(&ws, &global).unwrap();
+    ws
+}
+
+#[test]
+fn update_changes_the_workspace_as_it_is_on_disk_now() {
+    let temp = tempfile::tempdir().unwrap();
+    let stale = saved_workspace(temp.path(), &["acme"]);
+    let root = stale.root_path.clone();
+
+    // Another process adds an org after `stale` was loaded.
+    WorkspaceStore::update(&root, |ws| ws.orgs.push("acme-labs".to_string())).unwrap();
+
+    // The holder of the stale copy records its sync.
+    let stamp = "2026-12-06T10:03:00+00:00";
+    let saved =
+        WorkspaceStore::update(&root, |ws| ws.last_synced = Some(stamp.to_string())).unwrap();
+
+    assert_eq!(saved.orgs, vec!["acme", "acme-labs"]);
+    let on_disk = WorkspaceStore::load(&root).unwrap();
+    assert_eq!(
+        on_disk.orgs,
+        vec!["acme", "acme-labs"],
+        "the other edit must survive"
+    );
+    assert_eq!(on_disk.last_synced.as_deref(), Some(stamp));
+}
+
+#[test]
+fn update_needs_an_existing_workspace_but_no_global_config() {
+    let temp = tempfile::tempdir().unwrap();
+    let missing = temp.path().join("nowhere");
+    assert!(WorkspaceStore::update(&missing, |_| {}).is_err());
+    assert!(!missing.exists(), "a failed update creates nothing");
+
+    let ws = saved_workspace(temp.path(), &["acme"]);
+    std::fs::remove_file(temp.path().join("config.toml")).unwrap();
+    WorkspaceStore::update(&ws.root_path, |ws| ws.orgs.clear()).unwrap();
+    assert!(WorkspaceStore::load(&ws.root_path).unwrap().orgs.is_empty());
+}
+
+#[test]
+fn a_config_write_leaves_only_the_config_file_behind() {
+    let temp = tempfile::tempdir().unwrap();
+    let ws = saved_workspace(temp.path(), &["acme"]);
+    WorkspaceStore::update(&ws.root_path, |ws| ws.orgs.clear()).unwrap();
+
+    let names: Vec<String> = std::fs::read_dir(WorkspaceStore::dot_dir(&ws.root_path))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        names,
+        vec![CONFIG_FILE],
+        "no temp file of the replace is left"
+    );
+}

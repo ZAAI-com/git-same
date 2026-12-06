@@ -1,7 +1,7 @@
 //! Workspace management command handler.
 
 use crate::cli::{WorkspaceArgs, WorkspaceCommand};
-use git_same_core::config::{Config, WorkspaceManager};
+use git_same_core::config::{with_config_lock, Config, WorkspaceManager};
 use git_same_core::errors::Result;
 use git_same_core::output::Output;
 
@@ -80,7 +80,7 @@ fn set_default(selector: &str, config: &Config, output: &Output) -> Result<()> {
     let ws = WorkspaceManager::resolve(Some(selector), config)?;
 
     let tilde_path = git_same_core::config::workspace::tilde_collapse_path(&ws.root_path);
-    Config::save_default_workspace(Some(&tilde_path))?;
+    with_config_lock(|| Config::save_default_workspace(Some(&tilde_path)))?;
     output.success(&format!(
         "Default workspace set to '{}'",
         ws.display_label()
@@ -89,7 +89,7 @@ fn set_default(selector: &str, config: &Config, output: &Output) -> Result<()> {
 }
 
 fn clear_default(output: &Output) -> Result<()> {
-    Config::save_default_workspace(None)?;
+    with_config_lock(|| Config::save_default_workspace(None))?;
     output.success("Default workspace cleared");
     Ok(())
 }

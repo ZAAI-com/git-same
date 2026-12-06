@@ -820,3 +820,57 @@ async fn org_edit_left_cancels() {
     assert!(state.should_quit);
     assert!(matches!(state.outcome, Some(SetupOutcome::Cancelled)));
 }
+
+#[tokio::test]
+async fn enter_on_auth_step_asks_for_the_check_without_running_it() {
+    for ask in [KeyCode::Enter, KeyCode::Right] {
+        let mut state = SetupState::new("~/Git-Same/GitHub");
+        state.step = SetupStep::Authenticate;
+
+        handle_key(&mut state, KeyEvent::new(ask, KeyModifiers::NONE)).await;
+
+        // The host draws "Checking" first and runs the check afterwards.
+        assert_eq!(state.auth_status, AuthStatus::Checking);
+        assert!(state.auth_token.is_none());
+        assert_eq!(state.step, SetupStep::Authenticate);
+    }
+}
+
+#[test]
+fn auth_result_is_applied_only_to_the_check_that_asked_for_it() {
+    let ok = || {
+        Ok(git_same_core::setup::SetupAuthResult {
+            token: "token".to_string(),
+            username: Some("octo".to_string()),
+        })
+    };
+    let checking = || {
+        let mut state = SetupState::new("~/Git-Same/GitHub");
+        state.step = SetupStep::Authenticate;
+        state.auth_status = AuthStatus::Checking;
+        state.auth_in_progress = true;
+        state
+    };
+
+    let mut state = checking();
+    apply_auth_result(&mut state, ok());
+    assert_eq!(state.auth_status, AuthStatus::Success);
+    assert_eq!(state.auth_token.as_deref(), Some("token"));
+    assert_eq!(state.username.as_deref(), Some("octo"));
+    assert!(!state.auth_in_progress);
+
+    let mut state = checking();
+    apply_auth_result(&mut state, Err("gh is not installed".to_string()));
+    assert_eq!(
+        state.auth_status,
+        AuthStatus::Failed("gh is not installed".to_string())
+    );
+
+    // The user went back a step while the check ran.
+    let mut state = checking();
+    state.step = SetupStep::SelectProvider;
+    apply_auth_result(&mut state, ok());
+    assert_eq!(state.auth_status, AuthStatus::Checking);
+    assert!(state.auth_token.is_none());
+    assert!(!state.auth_in_progress);
+}

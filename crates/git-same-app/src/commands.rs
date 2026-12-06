@@ -3,8 +3,8 @@ use git_same_core::cache::{invalidate_workspace_cache, CacheManager, DiscoveryCa
 use git_same_core::checks::CheckResult;
 use git_same_core::config::workspace::tilde_collapse_path;
 use git_same_core::config::{
-    Config, ConfigCloneOptions, FilterOptions, SyncMode, WorkspaceConfig, WorkspaceManager,
-    WorkspaceProvider,
+    with_config_lock, Config, ConfigCloneOptions, FilterOptions, SyncMode, WorkspaceConfig,
+    WorkspaceManager, WorkspaceProvider,
 };
 use git_same_core::discovery::DiscoveryOrchestrator;
 use git_same_core::domain::RepoPathTemplate;
@@ -298,17 +298,6 @@ fn save_app_config_inner(input: AppConfigInput) -> Result<AppConfigDto, AppError
     with_config_lock(|| git_same_core::config::edit::merge_settings(&path, &settings))?;
     let saved = Config::load_from(&path)?;
     Ok(app_config_dto(&saved, &path, true))
-}
-
-/// Serialises every write to the global `config.toml` against the same lock
-/// the settings save takes. Two read-modify-write cycles that overlap (Save
-/// Settings while the Workspace screen sets a default) would otherwise leave
-/// one of the two changes on the floor.
-fn with_config_lock<T>(write: impl FnOnce() -> Result<T, AppError>) -> Result<T, AppError> {
-    match monitor_agent::with_preference_lock(write) {
-        Ok(result) => result,
-        Err(e) => Err(AppError::from(e)),
-    }
 }
 
 #[tauri::command]
@@ -649,7 +638,7 @@ pub async fn start_sync(
     ipc: tauri::State<'_, HostIpc>,
 ) -> Result<StatusSnapshot, String> {
     let config = Config::load().map_err(error_string)?;
-    let mut workspace =
+    let workspace =
         WorkspaceManager::resolve(Some(&workspace_id), &config).map_err(error_string)?;
     let progress = sync_progress_reporter(app, workspace_id.clone());
 
@@ -687,8 +676,11 @@ pub async fn start_sync(
         return Err("Sync completed with failures".to_string());
     }
 
-    workspace.last_synced = Some(chrono::Utc::now().to_rfc3339());
-    WorkspaceManager::save(&workspace).map_err(error_string)?;
+    // Stamp the workspace as it is on disk now: the copy this sync started
+    // with would undo a Workspace screen save made while it ran.
+    let finished_at = chrono::Utc::now().to_rfc3339();
+    WorkspaceManager::stamp_last_synced(&workspace.root_path, &finished_at)
+        .map_err(error_string)?;
     read_status_snapshot_with(&ipc.0).map_err(error_string)
 }
 
@@ -1392,7 +1384,7 @@ async fn read_workspace_structure_inner(
         Ok(None) | Err(_) => match discover_structure_repos(&workspace, &orchestrator).await {
             Ok(repos) => {
                 source = "remote".to_string();
-                save_structure_cache(&workspace, &provider_name, &repos);
+                save_structure_cache(&workspace, &orchestrator, &provider_name, &repos);
                 repos
             }
             Err(err) => {
@@ -1433,7 +1425,8 @@ fn load_structure_cache(
     workspace: &WorkspaceConfig,
     orchestrator: &DiscoveryOrchestrator,
 ) -> anyhow::Result<Option<(Vec<OwnedRepo>, u64)>> {
-    let Some(cache) = CacheManager::for_workspace(&workspace.root_path)?.load()? else {
+    let inputs = orchestrator.cache_inputs(&workspace.provider);
+    let Some(cache) = CacheManager::for_workspace(&workspace.root_path)?.load_for(&inputs)? else {
         return Ok(None);
     };
     let age_secs = cache.age_secs();
@@ -1467,13 +1460,22 @@ async fn discover_structure_repos(
         .map_err(|err| err.to_string())
 }
 
-fn save_structure_cache(workspace: &WorkspaceConfig, provider_name: &str, repos: &[OwnedRepo]) {
+fn save_structure_cache(
+    workspace: &WorkspaceConfig,
+    orchestrator: &DiscoveryOrchestrator,
+    provider_name: &str,
+    repos: &[OwnedRepo],
+) {
     let Ok(cache_manager) = CacheManager::for_workspace(&workspace.root_path) else {
         return;
     };
     let mut repos_by_provider = HashMap::new();
     repos_by_provider.insert(provider_name.to_string(), repos.to_vec());
-    let cache = DiscoveryCache::new(workspace.username.clone(), repos_by_provider);
+    let cache = DiscoveryCache::new(
+        workspace.username.clone(),
+        orchestrator.cache_inputs(&workspace.provider),
+        repos_by_provider,
+    );
     let _ = cache_manager.save(&cache);
 }
 

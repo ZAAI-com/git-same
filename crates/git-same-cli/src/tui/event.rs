@@ -6,7 +6,9 @@ use tokio::sync::mpsc;
 use tracing::warn;
 
 use crate::setup::state::OrgEntry;
+use git_same_core::setup::SetupAuthResult;
 use git_same_core::types::{OpSummary, OwnedRepo, RepoEntry};
+use std::path::PathBuf;
 
 use super::app::{CheckEntry, Operation};
 
@@ -40,6 +42,14 @@ pub enum BackendMessage {
     SetupOrgsDiscovered(Vec<OrgEntry>),
     /// Setup wizard org discovery failed.
     SetupOrgsError(String),
+    /// Setup wizard authentication finished.
+    SetupAuthFinished(Result<SetupAuthResult, String>),
+    /// The authentication started by `[e]` (edit organizations) finished for
+    /// the workspace at `root`.
+    OrgEditAuth {
+        root: PathBuf,
+        result: Result<SetupAuthResult, String>,
+    },
     /// Operation phase started with total and per-phase breakdown.
     OperationStarted {
         operation: Operation,

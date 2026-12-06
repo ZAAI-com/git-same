@@ -348,3 +348,57 @@ async fn workspace_enter_reopens_the_syncing_workspace() {
     );
     assert!(app.error_message.is_none());
 }
+
+#[tokio::test]
+async fn workspace_key_e_starts_authenticating_and_returns_at_once() {
+    let mut app = build_workspace_app(None);
+    let root = app.workspaces[0].root_path.clone();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let key = KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE);
+
+    handle_key(&mut app, key, &tx).await;
+
+    // Nothing was awaited: the picker is not open yet, the request is noted.
+    assert_eq!(app.screen, Screen::Workspaces);
+    assert!(app.setup_state.is_none());
+    assert_eq!(app.org_edit_auth.as_deref(), Some(root.as_path()));
+
+    // A second [e] while the first is in flight starts nothing new.
+    handle_key(&mut app, key, &tx).await;
+
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        .await
+        .expect("the background authentication reports back")
+        .expect("backend event");
+    match answer {
+        AppEvent::Backend(BackendMessage::OrgEditAuth {
+            root: for_root,
+            result,
+        }) => {
+            assert_eq!(for_root, root);
+            assert!(result.is_ok());
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv())
+            .await
+            .is_err(),
+        "one request, one answer"
+    );
+}
+
+#[test]
+fn render_shows_an_org_edit_that_is_authenticating() {
+    let mut app = build_workspace_app(None);
+    assert!(!render_output(&app).contains("Authenticating"));
+
+    app.org_edit_auth = Some(app.workspaces[0].root_path.clone());
+    assert!(render_output(&app).contains("Authenticating..."));
+
+    // A failure is the more important line.
+    app.error_message = Some("gh is not installed".to_string());
+    let output = render_output(&app);
+    assert!(output.contains("Error: gh is not installed"));
+    assert!(!output.contains("Authenticating"));
+}

@@ -558,3 +558,251 @@ fn a_new_workspace_becomes_active_unless_a_sync_is_running() {
         "the sync reports to the active workspace, so it must stay"
     );
 }
+
+/// Points `GIT_SAME_CONFIG_DIR` at a folder until dropped. A redirected
+/// config also keeps a test away from the real user's control lock.
+struct RedirectedConfig(Option<std::ffi::OsString>);
+
+impl RedirectedConfig {
+    fn to(dir: &std::path::Path) -> Self {
+        let original = std::env::var_os("GIT_SAME_CONFIG_DIR");
+        std::env::set_var("GIT_SAME_CONFIG_DIR", dir);
+        Self(original)
+    }
+}
+
+impl Drop for RedirectedConfig {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(value) => std::env::set_var("GIT_SAME_CONFIG_DIR", value),
+            None => std::env::remove_var("GIT_SAME_CONFIG_DIR"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn sync_completion_keeps_an_org_edit_made_while_the_sync_ran() {
+    use git_same_core::config::WorkspaceStore;
+
+    let _env = crate::test_support::ENV_LOCK.lock().await;
+    let temp = tempfile::tempdir().unwrap();
+    let _config = RedirectedConfig::to(temp.path());
+    let global = temp.path().join("config.toml");
+    std::fs::write(&global, Config::default_toml()).unwrap();
+    let root = temp.path().join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut on_disk = WorkspaceConfig::new_from_root(&root);
+    on_disk.orgs = vec!["acme".to_string()];
+    WorkspaceStore::save_with_registry_config_path(&on_disk, &global).unwrap();
+
+    // The TUI holds the copy it loaded before the sync started.
+    let held = WorkspaceStore::load(&root).unwrap();
+    let mut app = App::new(Config::default(), vec![held.clone()], false);
+    app.active_workspace = Some(held);
+    app.operation_state = running_state(Operation::Sync);
+
+    // Another process adds an org while the sync runs.
+    WorkspaceStore::update(&root, |ws| ws.orgs.push("acme-labs".to_string())).unwrap();
+
+    let (tx, _rx) = unbounded_channel();
+    handle_backend_message(
+        &mut app,
+        BackendMessage::OperationComplete(OpSummary::new()),
+        &tx,
+    );
+
+    let saved = WorkspaceStore::load(&root).unwrap();
+    assert_eq!(
+        saved.orgs,
+        vec!["acme", "acme-labs"],
+        "the finished sync must not undo the edit"
+    );
+    assert!(saved.last_synced.is_some());
+    let active = app.active_workspace.as_ref().unwrap();
+    assert_eq!(
+        active.orgs, saved.orgs,
+        "the TUI takes over what is on disk"
+    );
+    assert_eq!(active.last_synced, saved.last_synced);
+    assert_eq!(app.workspaces[0].orgs, saved.orgs);
+}
+
+fn auth_ok() -> Result<git_same_core::setup::SetupAuthResult, String> {
+    Ok(git_same_core::setup::SetupAuthResult {
+        token: "token".to_string(),
+        username: Some("octo".to_string()),
+    })
+}
+
+/// An app on the Workspaces screen with `[e]` authenticating for its workspace.
+fn app_authenticating_an_org_edit() -> (App, WorkspaceConfig) {
+    let (mut app, ws) = app_with_active_workspace(&["acme"]);
+    app.screen = Screen::Workspaces;
+    app.org_edit_auth = Some(ws.root_path.clone());
+    (app, ws)
+}
+
+fn deliver_org_edit_auth(
+    app: &mut App,
+    root: &std::path::Path,
+    result: Result<git_same_core::setup::SetupAuthResult, String>,
+) {
+    let (tx, _rx) = unbounded_channel();
+    handle_backend_message(
+        app,
+        BackendMessage::OrgEditAuth {
+            root: root.to_path_buf(),
+            result,
+        },
+        &tx,
+    );
+}
+
+#[test]
+fn org_edit_auth_opens_the_picker_for_that_workspace() {
+    let (mut app, ws) = app_authenticating_an_org_edit();
+
+    deliver_org_edit_auth(&mut app, &ws.root_path, auth_ok());
+
+    assert_eq!(app.screen, Screen::WorkspaceSetup);
+    assert!(app.org_edit_auth.is_none());
+    let setup = app.setup_state.as_ref().expect("the org picker");
+    assert_eq!(setup.step, SetupStep::SelectOrgs);
+    assert_eq!(setup.auth_token.as_deref(), Some("token"));
+    assert_eq!(
+        setup
+            .edit_workspace
+            .as_ref()
+            .map(|edited| &edited.root_path),
+        Some(&ws.root_path)
+    );
+}
+
+#[test]
+fn org_edit_auth_failure_is_shown_on_the_workspaces_screen() {
+    let (mut app, ws) = app_authenticating_an_org_edit();
+
+    deliver_org_edit_auth(
+        &mut app,
+        &ws.root_path,
+        Err("gh is not installed".to_string()),
+    );
+
+    assert_eq!(app.screen, Screen::Workspaces);
+    assert!(app.setup_state.is_none());
+    assert!(app.org_edit_auth.is_none());
+    let message = app.error_message.as_deref().unwrap_or_default();
+    assert!(message.contains("gh is not installed"), "{message}");
+}
+
+#[test]
+fn org_edit_auth_is_dropped_when_the_edit_is_no_longer_wanted() {
+    // Cancelled: nothing is pending any more.
+    let (mut app, ws) = app_authenticating_an_org_edit();
+    app.org_edit_auth = None;
+    deliver_org_edit_auth(&mut app, &ws.root_path, auth_ok());
+    assert_eq!(app.screen, Screen::Workspaces);
+    assert!(app.setup_state.is_none());
+
+    // An answer for another workspace leaves the pending one alone.
+    let (mut app, ws) = app_authenticating_an_org_edit();
+    deliver_org_edit_auth(&mut app, std::path::Path::new("/tmp/other-ws"), auth_ok());
+    assert!(app.setup_state.is_none());
+    assert_eq!(app.org_edit_auth.as_deref(), Some(ws.root_path.as_path()));
+
+    // The workspace was removed while authenticating.
+    let (mut app, ws) = app_authenticating_an_org_edit();
+    app.workspaces.clear();
+    deliver_org_edit_auth(&mut app, &ws.root_path, auth_ok());
+    assert_eq!(app.screen, Screen::Workspaces);
+    assert!(app.setup_state.is_none());
+    assert!(app.org_edit_auth.is_none());
+}
+
+#[tokio::test]
+async fn esc_or_leaving_the_workspaces_screen_drops_a_pending_org_edit() {
+    let (tx, _rx) = unbounded_channel();
+    let key = |code| AppEvent::Terminal(KeyEvent::new(code, KeyModifiers::NONE));
+
+    // Other keys on the Workspaces screen keep it.
+    let (mut app, ws) = app_authenticating_an_org_edit();
+    handle_event(&mut app, key(KeyCode::Down), &tx).await;
+    assert_eq!(app.org_edit_auth.as_deref(), Some(ws.root_path.as_path()));
+
+    // Esc cancels, even when there is no screen to go back to.
+    handle_event(&mut app, key(KeyCode::Esc), &tx).await;
+    assert_eq!(app.screen, Screen::Workspaces);
+    assert!(app.org_edit_auth.is_none());
+
+    // Leaving the screen cancels: Enter opens the dashboard.
+    let (mut app, _ws) = app_authenticating_an_org_edit();
+    handle_event(&mut app, key(KeyCode::Enter), &tx).await;
+    assert_eq!(app.screen, Screen::Dashboard);
+    assert!(app.org_edit_auth.is_none());
+}
+
+/// An app whose setup wizard asked for the auth check.
+fn app_with_wizard_checking_auth() -> App {
+    let mut app = App::new(Config::default(), Vec::new(), false);
+    app.screen = Screen::WorkspaceSetup;
+    let mut setup = SetupState::new("~/Git-Same/GitHub");
+    setup.step = SetupStep::Authenticate;
+    setup.auth_status = crate::setup::state::AuthStatus::Checking;
+    setup.checks_triggered = true;
+    app.setup_state = Some(setup);
+    app
+}
+
+#[tokio::test]
+async fn wizard_auth_runs_in_the_background_once_per_request() {
+    use crate::setup::state::AuthStatus;
+    let mut app = app_with_wizard_checking_auth();
+    let (tx, mut rx) = unbounded_channel();
+
+    // Two ticks while the check is pending start exactly one authentication.
+    handle_event(&mut app, AppEvent::Tick, &tx).await;
+    handle_event(&mut app, AppEvent::Tick, &tx).await;
+    let setup = app.setup_state.as_ref().unwrap();
+    assert!(setup.auth_in_progress);
+    assert_eq!(setup.auth_status, AuthStatus::Checking);
+
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        .await
+        .expect("the background authentication reports back")
+        .expect("backend event");
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv())
+            .await
+            .is_err(),
+        "one request, one answer"
+    );
+
+    handle_event(&mut app, answer, &tx).await;
+    let setup = app.setup_state.as_ref().unwrap();
+    assert!(!setup.auth_in_progress);
+    assert_eq!(setup.auth_status, AuthStatus::Success);
+    assert_eq!(setup.auth_token.as_deref(), Some("test-token"));
+    assert_eq!(
+        setup.step,
+        SetupStep::Authenticate,
+        "Enter advances, not the answer"
+    );
+}
+
+#[test]
+fn wizard_auth_answer_is_dropped_after_the_user_moved_on() {
+    use crate::setup::state::AuthStatus;
+    let mut app = app_with_wizard_checking_auth();
+    let setup = app.setup_state.as_mut().unwrap();
+    setup.auth_in_progress = true;
+    setup.step = SetupStep::SelectProvider;
+    setup.auth_status = AuthStatus::Pending;
+
+    let (tx, _rx) = unbounded_channel();
+    handle_backend_message(&mut app, BackendMessage::SetupAuthFinished(auth_ok()), &tx);
+
+    let setup = app.setup_state.as_ref().unwrap();
+    assert!(!setup.auth_in_progress, "a new request may start");
+    assert_eq!(setup.auth_status, AuthStatus::Pending);
+    assert!(setup.auth_token.is_none());
+}

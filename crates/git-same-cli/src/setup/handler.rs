@@ -6,6 +6,7 @@ use super::state::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use git_same_core::setup::{
     authenticate_provider, discover_org_entries, save_workspace, save_workspace_orgs,
+    SetupAuthResult,
 };
 
 /// Handle a key event in the setup wizard.
@@ -95,7 +96,6 @@ async fn handle_step_forward(state: &mut SetupState) {
         SetupStep::Authenticate => match state.auth_status.clone() {
             AuthStatus::Pending | AuthStatus::Failed(_) => {
                 state.auth_status = AuthStatus::Checking;
-                do_authenticate(state).await;
             }
             AuthStatus::Success => {
                 state.next_step();
@@ -170,12 +170,19 @@ fn handle_provider(state: &mut SetupState, key: KeyEvent) {
 
 async fn handle_auth(state: &mut SetupState, key: KeyEvent) {
     match key.code {
+        // The synthetic key of the `gisa setup` loop: run the check that
+        // Enter asked for, now that "Checking" is on screen. The TUI runs it
+        // in the background and never sends this key.
+        KeyCode::Null if state.auth_status == AuthStatus::Checking => {
+            do_authenticate(state).await;
+        }
         KeyCode::Enter => {
             match &state.auth_status {
                 AuthStatus::Pending | AuthStatus::Failed(_) => {
-                    // Attempt authentication
+                    // Ask for the check. It can take as long as four `gh`
+                    // calls with a 10 s cap each, so the host runs it after
+                    // drawing this state, not inside the key handler.
                     state.auth_status = AuthStatus::Checking;
-                    do_authenticate(state).await;
                 }
                 AuthStatus::Success => {
                     state.next_step();
@@ -192,7 +199,23 @@ async fn handle_auth(state: &mut SetupState, key: KeyEvent) {
 
 async fn do_authenticate(state: &mut SetupState) {
     let ws_provider = state.build_workspace_provider();
-    match authenticate_provider(ws_provider).await {
+    let result = authenticate_provider(ws_provider).await;
+    apply_auth_result(state, result);
+}
+
+/// Take over the result of the check that `AuthStatus::Checking` asked for.
+///
+/// A result that arrives after the user moved on (another step, or the check
+/// was abandoned) is dropped.
+pub(crate) fn apply_auth_result(
+    state: &mut SetupState,
+    result: std::result::Result<SetupAuthResult, String>,
+) {
+    state.auth_in_progress = false;
+    if state.step != SetupStep::Authenticate || state.auth_status != AuthStatus::Checking {
+        return;
+    }
+    match result {
         Ok(auth) => {
             state.username = auth.username;
             state.auth_token = Some(auth.token);

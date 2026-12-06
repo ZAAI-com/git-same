@@ -8,7 +8,9 @@ pub mod state;
 use crate::auth::{get_auth_for_provider, gh_cli};
 use crate::cache::invalidate_workspace_cache;
 use crate::checks::CheckResult;
-use crate::config::{Config, WorkspaceConfig, WorkspaceManager, WorkspaceProvider, WorkspaceStore};
+use crate::config::{
+    with_config_lock, Config, WorkspaceConfig, WorkspaceManager, WorkspaceProvider, WorkspaceStore,
+};
 use crate::errors::{AppError, Result};
 use crate::provider::create_provider;
 pub use state::{
@@ -136,28 +138,51 @@ pub fn workspace_with_selected_orgs(state: &SetupState) -> Result<WorkspaceConfi
 /// holds repos found under the old orgs, so a sync that reused it would never
 /// clone a newly added org.
 pub fn save_workspace_orgs(state: &SetupState) -> Result<()> {
-    save_workspace_orgs_at(state, &Config::default_path()?)
+    // Decided before the lock: an unchanged selection needs no writer.
+    let Some(selected) = changed_org_selection(state)? else {
+        return Ok(());
+    };
+    let global_config_path = Config::default_path()?;
+    with_config_lock(|| write_org_selection(&selected, &global_config_path))
 }
 
-/// [`save_workspace_orgs`] against a specific global config file.
+/// [`save_workspace_orgs`] against a specific global config file, without
+/// the config lock.
+#[cfg(test)]
 fn save_workspace_orgs_at(state: &SetupState, global_config_path: &std::path::Path) -> Result<()> {
+    match changed_org_selection(state)? {
+        Some(selected) => write_org_selection(&selected, global_config_path),
+        None => Ok(()),
+    }
+}
+
+/// The edited workspace with its new orgs, or `None` when the selection is
+/// the one the picker opened with.
+fn changed_org_selection(state: &SetupState) -> Result<Option<WorkspaceConfig>> {
     let selected = workspace_with_selected_orgs(state)?;
     let unchanged = state
         .edit_workspace
         .as_ref()
         .is_some_and(|opened| same_orgs(&opened.orgs, &selected.orgs));
-    if unchanged {
-        return Ok(());
-    }
+    Ok((!unchanged).then_some(selected))
+}
 
-    // A workspace that no longer loads is written from the snapshot.
-    let mut current =
-        WorkspaceStore::load(&selected.root_path).unwrap_or_else(|_| selected.clone());
-    let orgs_changed = !same_orgs(&current.orgs, &selected.orgs);
-    current.orgs = selected.orgs;
-    WorkspaceStore::save_with_registry_config_path(&current, global_config_path)?;
+/// Writes the orgs of `selected` onto the workspace as it is on disk now.
+fn write_org_selection(
+    selected: &WorkspaceConfig,
+    global_config_path: &std::path::Path,
+) -> Result<()> {
+    let mut orgs_changed = true;
+    let updated = WorkspaceStore::update(&selected.root_path, |current| {
+        orgs_changed = !same_orgs(&current.orgs, &selected.orgs);
+        current.orgs = selected.orgs.clone();
+    });
+    if updated.is_err() {
+        // A workspace that no longer loads is written from the snapshot.
+        WorkspaceStore::save_with_registry_config_path(selected, global_config_path)?;
+    }
     if orgs_changed {
-        invalidate_workspace_cache(&current.root_path);
+        invalidate_workspace_cache(&selected.root_path);
     }
     Ok(())
 }
@@ -191,7 +216,7 @@ pub fn save_workspace(state: &SetupState) -> Result<()> {
     ws.username = state.username.clone().unwrap_or_default();
     ws.orgs = state.selected_orgs();
 
-    WorkspaceManager::save(&ws)?;
+    with_config_lock(|| WorkspaceManager::save(&ws))?;
 
     // Paint the Git-Same workspace folder icon onto the root so Finder marks
     // it the way Synology Drive marks its synced folders. Failure is logged

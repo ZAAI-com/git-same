@@ -11,6 +11,7 @@
 //! ```
 
 pub mod edit;
+mod lock;
 mod parser;
 mod provider_config;
 pub mod workspace;
@@ -18,6 +19,7 @@ pub mod workspace_manager;
 pub mod workspace_policy;
 pub mod workspace_store;
 
+pub use lock::with_config_lock;
 pub use parser::{Config, ConfigCloneOptions, FilterOptions, SyncMode};
 pub use workspace::{WorkspaceConfig, WorkspaceProvider};
 pub use workspace_manager::WorkspaceManager;
