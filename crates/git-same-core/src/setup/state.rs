@@ -86,6 +86,8 @@ pub struct SetupState {
 
     // Step 3: Authentication
     pub auth_status: AuthStatus,
+    /// Whether a host is running the authentication for `AuthStatus::Checking`.
+    pub auth_in_progress: bool,
     pub username: Option<String>,
     pub auth_token: Option<String>,
 
@@ -130,7 +132,8 @@ pub struct SetupState {
 pub enum AuthStatus {
     /// Haven't checked yet.
     Pending,
-    /// Currently checking.
+    /// Currently checking. Entering this state only asks for the check: the
+    /// host runs it after the state was drawn, off its key handler.
     Checking,
     /// Authenticated successfully.
     Success,
@@ -210,6 +213,7 @@ impl SetupState {
             provider_choices,
             provider_index: 0,
             auth_status: AuthStatus::Pending,
+            auth_in_progress: false,
             username: None,
             auth_token: None,
             base_path,

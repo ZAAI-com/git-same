@@ -11,6 +11,7 @@ use git_same_core::git::{FetchResult, GitOperations, PullResult, ShellGit};
 use git_same_core::operations::clone::CloneProgress;
 use git_same_core::operations::sync::SyncProgress;
 use git_same_core::provider::DiscoveryProgress;
+use git_same_core::setup::SetupAuthResult;
 use git_same_core::types::{OpSummary, OwnedRepo};
 use git_same_core::workflows::status_scan::scan_workspace_status;
 use git_same_core::workflows::sync_workspace::{
@@ -282,6 +283,41 @@ pub fn spawn_setup_org_discovery(
                 let _ = tx.send(AppEvent::Backend(BackendMessage::SetupOrgsError(err)));
             }
         }
+    });
+}
+
+/// Authenticate against a provider through `gh`.
+#[cfg(not(test))]
+async fn authenticate(provider: WorkspaceProvider) -> Result<SetupAuthResult, String> {
+    git_same_core::setup::authenticate_provider(provider).await
+}
+
+/// Tests must not shell out to `gh`: every provider authenticates as a fixed
+/// user, so the spawn, the message and its handling can still be exercised.
+#[cfg(test)]
+async fn authenticate(_provider: WorkspaceProvider) -> Result<SetupAuthResult, String> {
+    Ok(SetupAuthResult {
+        token: "test-token".to_string(),
+        username: Some("test-user".to_string()),
+    })
+}
+
+/// Spawn the setup wizard's authentication without blocking the TUI event loop.
+pub fn spawn_setup_auth(ws_provider: WorkspaceProvider, tx: UnboundedSender<AppEvent>) {
+    tokio::spawn(async move {
+        let result = authenticate(ws_provider).await;
+        let _ = tx.send(AppEvent::Backend(BackendMessage::SetupAuthFinished(result)));
+    });
+}
+
+/// Spawn the authentication for an org edit without blocking the TUI event loop.
+pub fn spawn_org_edit_auth(workspace: WorkspaceConfig, tx: UnboundedSender<AppEvent>) {
+    tokio::spawn(async move {
+        let result = authenticate(workspace.provider).await;
+        let _ = tx.send(AppEvent::Backend(BackendMessage::OrgEditAuth {
+            root: workspace.root_path,
+            result,
+        }));
     });
 }
 

@@ -8,10 +8,11 @@ use super::app::{
 };
 use super::event::{AppEvent, BackendMessage};
 use super::screens;
-use crate::setup::state::{SetupOutcome, SetupStep};
+use crate::setup::state::{AuthStatus, SetupOutcome, SetupState, SetupStep};
 use git_same_core::cache::SyncHistoryManager;
 use git_same_core::config::{WorkspaceConfig, WorkspaceManager};
 use git_same_core::domain::RepoPathTemplate;
+use git_same_core::setup::SetupAuthResult;
 use git_same_core::types::SyncHistoryEntry;
 
 const MAX_THROUGHPUT_SAMPLES: usize = 240;
@@ -72,6 +73,18 @@ pub async fn handle_event(app: &mut App, event: AppEvent, backend_tx: &Unbounded
                                 entries,
                             )));
                         });
+                    }
+                    // The auth step asked for its check: run it in the
+                    // background, so "Checking" is drawn and keys still work.
+                    if setup.step == SetupStep::Authenticate
+                        && setup.auth_status == AuthStatus::Checking
+                        && !setup.auth_in_progress
+                    {
+                        setup.auth_in_progress = true;
+                        super::backend::spawn_setup_auth(
+                            setup.build_workspace_provider(),
+                            backend_tx.clone(),
+                        );
                     }
                     if setup.step == SetupStep::SelectOrgs
                         && setup.org_loading
@@ -134,6 +147,17 @@ pub async fn handle_event(app: &mut App, event: AppEvent, backend_tx: &Unbounded
 }
 
 async fn handle_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSender<AppEvent>) {
+    dispatch_key(app, key, backend_tx).await;
+
+    // An org edit that is still authenticating belongs to the Workspaces
+    // screen: Esc or leaving the screen drops it, so its answer cannot open
+    // the picker somewhere unexpected.
+    if key.code == KeyCode::Esc || app.screen != Screen::Workspaces {
+        app.org_edit_auth = None;
+    }
+}
+
+async fn dispatch_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSender<AppEvent>) {
     // Clear error message on any keypress
     app.error_message = None;
 
@@ -242,6 +266,40 @@ async fn handle_setup_wizard_key(app: &mut App, key: KeyEvent) {
             }
         }
     }
+}
+
+/// Open the org picker once the authentication started by `[e]` is back.
+///
+/// The answer is dropped when that edit is no longer wanted: the request was
+/// cancelled (Esc, or the user left the Workspaces screen) or replaced.
+fn finish_org_edit_auth(
+    app: &mut App,
+    root: &std::path::Path,
+    result: Result<SetupAuthResult, String>,
+) {
+    if app.org_edit_auth.as_deref() != Some(root) {
+        return;
+    }
+    app.org_edit_auth = None;
+    if app.screen != Screen::Workspaces {
+        return;
+    }
+    let auth = match result {
+        Ok(auth) => auth,
+        Err(e) => {
+            app.error_message = Some(format!("Cannot edit organizations: {}", e));
+            return;
+        }
+    };
+    let Some(ws) = app.workspaces.iter().find(|ws| ws.root_path == root) else {
+        return;
+    };
+    app.setup_state = Some(SetupState::for_org_edit(
+        ws.clone(),
+        auth.token,
+        auth.username,
+    ));
+    app.navigate_to(Screen::WorkspaceSetup);
 }
 
 /// Take over the workspaces reloaded after the wizard created one.
@@ -375,6 +433,12 @@ fn handle_backend_message(
                 }
             }
         }
+        BackendMessage::SetupAuthFinished(result) => {
+            if let Some(setup) = app.setup_state.as_mut() {
+                crate::setup::handler::apply_auth_result(setup, result);
+            }
+        }
+        BackendMessage::OrgEditAuth { root, result } => finish_org_edit_auth(app, &root, result),
         BackendMessage::SetupOrgsError(msg) => {
             if let Some(setup) = app.setup_state.as_mut() {
                 setup.org_discovery_in_progress = false;

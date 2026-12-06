@@ -138,8 +138,12 @@ pub async fn handle_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSend
                     app.error_message = Some(
                         "Cannot edit organizations while this workspace is syncing".to_string(),
                     );
-                } else {
-                    start_org_edit(app, ws).await;
+                } else if app.org_edit_auth.is_none() {
+                    // The picker opens when the authentication is back
+                    // (`BackendMessage::OrgEditAuth`); until then the bottom
+                    // line says so and every key still works.
+                    app.org_edit_auth = Some(ws.root_path.clone());
+                    crate::tui::backend::spawn_org_edit_auth(ws, backend_tx.clone());
                 }
             }
         }
@@ -182,19 +186,6 @@ fn is_being_synced(app: &App, ws: &WorkspaceConfig) -> bool {
             .active_workspace
             .as_ref()
             .is_some_and(|active| active.root_path == ws.root_path)
-}
-
-/// Authenticate against the workspace's provider and open the org picker for it.
-async fn start_org_edit(app: &mut App, ws: WorkspaceConfig) {
-    match git_same_core::setup::authenticate_provider(ws.provider.clone()).await {
-        Ok(auth) => {
-            app.setup_state = Some(SetupState::for_org_edit(ws, auth.token, auth.username));
-            app.navigate_to(Screen::WorkspaceSetup);
-        }
-        Err(e) => {
-            app.error_message = Some(format!("Cannot edit organizations: {}", e));
-        }
-    }
 }
 
 #[cfg(all(not(test), target_os = "macos"))]
@@ -792,13 +783,18 @@ fn render_bottom_actions(app: &App, frame: &mut Frame, area: Rect) {
         .add_modifier(Modifier::BOLD);
 
     // Line 1: blank (action hints are shown inline in the right panel) unless
-    // an action failed, e.g. [e] could not authenticate. Any key clears it.
-    let actions = match &app.error_message {
-        Some(message) => Paragraph::new(Line::from(Span::styled(
+    // an action failed, e.g. [e] could not authenticate (any key clears it),
+    // or [e] is still authenticating.
+    let actions = match (&app.error_message, &app.org_edit_auth) {
+        (Some(message), _) => Paragraph::new(Line::from(Span::styled(
             format!(" Error: {}", message),
             Style::default().fg(Color::Red),
         ))),
-        None => Paragraph::new(Line::from("")),
+        (None, Some(_)) => Paragraph::new(Line::from(Span::styled(
+            " Authenticating...",
+            Style::default().fg(Color::Yellow),
+        ))),
+        (None, None) => Paragraph::new(Line::from("")),
     };
 
     // Line 2: Navigation, left (quit, back) and right (arrows)

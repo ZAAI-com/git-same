@@ -213,6 +213,11 @@ pub struct App {
     /// Setup wizard state (active when on SetupWizard screen).
     pub setup_state: Option<SetupState>,
 
+    /// Root of the workspace whose org edit (`[e]`) is authenticating in the
+    /// background. The picker opens when the result arrives; leaving the
+    /// Workspaces screen or pressing Esc drops the request.
+    pub org_edit_auth: Option<std::path::PathBuf>,
+
     /// Whether status scan is in progress.
     pub status_loading: bool,
 
@@ -329,6 +334,7 @@ impl App {
             filter_active: false,
             dry_run: false,
             error_message: None,
+            org_edit_auth: None,
             check_results: Vec::new(),
             checks_loading: false,
             sync_pull: false,

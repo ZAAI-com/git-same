@@ -105,7 +105,7 @@ Elm architecture: `app.rs` = Model, `screens/` = View, `handler.rs` = Update.
 - **Trait-based abstractions:** `GitOperations`, `Provider`, progress traits: enables mocking in tests
 - **Concurrency:** Tokio tasks with `Arc<dyn Trait>` for sharing progress reporters across tasks
 - **Error handling:** `thiserror` for typed errors + `anyhow` for propagation. Custom `Result` type alias in `errors/`
-- **Channel-based TUI updates:** Backend operations send `BackendMessage` through `mpsc::UnboundedSender<AppEvent>`, processed by the TUI event loop
+- **Channel-based TUI updates:** Backend operations send `BackendMessage` through `mpsc::UnboundedSender<AppEvent>`, processed by the TUI event loop. A key handler never awaits `gh` or the network: it records the request (`App::org_edit_auth`, `AuthStatus::Checking`, `org_loading`), a spawn runs it, and the answer comes back as a message that is dropped if the request is no longer wanted
 - **Arrow-only navigation:** All directional movement uses arrow keys only (`←` `↑` `↓` `→`). No vim-style `j`/`k`/`h`/`l` letter navigation. Display hints use `[←] [↑] [↓] [→] Move`.
 
 ## FinderSync extension gotchas (macOS)
