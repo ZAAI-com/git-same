@@ -1,0 +1,21 @@
+.claude/CLAUDE.md
+  s_1d726f93ac8495::t_9871524a202748 58
+crates/git-same-core/src/config/lock.rs
+  s_1d726f93ac8495::t_9871524a202748 18-25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "12af8145c0e89173a05e0e733ddc84c1c5057e2c",
+  "prompts": {},
+  "sessions": {
+    "s_1d726f93ac8495": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18b103f2-79bc-429c-b190-ca68c9168738",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
