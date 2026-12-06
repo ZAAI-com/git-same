@@ -302,19 +302,33 @@ async fn authenticate(_provider: WorkspaceProvider) -> Result<SetupAuthResult, S
     })
 }
 
-/// Spawn the setup wizard's authentication without blocking the TUI event loop.
-pub fn spawn_setup_auth(ws_provider: WorkspaceProvider, tx: UnboundedSender<AppEvent>) {
+/// Spawn the setup wizard's authentication for request number `request`
+/// without blocking the TUI event loop.
+pub fn spawn_setup_auth(
+    ws_provider: WorkspaceProvider,
+    request: u64,
+    tx: UnboundedSender<AppEvent>,
+) {
     tokio::spawn(async move {
         let result = authenticate(ws_provider).await;
-        let _ = tx.send(AppEvent::Backend(BackendMessage::SetupAuthFinished(result)));
+        let _ = tx.send(AppEvent::Backend(BackendMessage::SetupAuthFinished {
+            request,
+            result,
+        }));
     });
 }
 
-/// Spawn the authentication for an org edit without blocking the TUI event loop.
-pub fn spawn_org_edit_auth(workspace: WorkspaceConfig, tx: UnboundedSender<AppEvent>) {
+/// Spawn the authentication for org edit number `request` without blocking
+/// the TUI event loop.
+pub fn spawn_org_edit_auth(
+    workspace: WorkspaceConfig,
+    request: u64,
+    tx: UnboundedSender<AppEvent>,
+) {
     tokio::spawn(async move {
         let result = authenticate(workspace.provider).await;
         let _ = tx.send(AppEvent::Backend(BackendMessage::OrgEditAuth {
+            request,
             root: workspace.root_path,
             result,
         }));

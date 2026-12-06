@@ -831,6 +831,7 @@ async fn enter_on_auth_step_asks_for_the_check_without_running_it() {
 
         // The host draws "Checking" first and runs the check afterwards.
         assert_eq!(state.auth_status, AuthStatus::Checking);
+        assert_ne!(state.auth_request, 0, "the check is a numbered request");
         assert!(state.auth_token.is_none());
         assert_eq!(state.step, SetupStep::Authenticate);
     }
@@ -847,20 +848,20 @@ fn auth_result_is_applied_only_to_the_check_that_asked_for_it() {
     let checking = || {
         let mut state = SetupState::new("~/Git-Same/GitHub");
         state.step = SetupStep::Authenticate;
-        state.auth_status = AuthStatus::Checking;
-        state.auth_in_progress = true;
+        state.request_auth_check();
         state
     };
 
     let mut state = checking();
-    apply_auth_result(&mut state, ok());
+    let request = state.auth_request;
+    apply_auth_result(&mut state, request, ok());
     assert_eq!(state.auth_status, AuthStatus::Success);
     assert_eq!(state.auth_token.as_deref(), Some("token"));
     assert_eq!(state.username.as_deref(), Some("octo"));
-    assert!(!state.auth_in_progress);
 
     let mut state = checking();
-    apply_auth_result(&mut state, Err("gh is not installed".to_string()));
+    let request = state.auth_request;
+    apply_auth_result(&mut state, request, Err("gh is not installed".to_string()));
     assert_eq!(
         state.auth_status,
         AuthStatus::Failed("gh is not installed".to_string())
@@ -868,9 +869,47 @@ fn auth_result_is_applied_only_to_the_check_that_asked_for_it() {
 
     // The user went back a step while the check ran.
     let mut state = checking();
+    let request = state.auth_request;
     state.step = SetupStep::SelectProvider;
-    apply_auth_result(&mut state, ok());
+    apply_auth_result(&mut state, request, ok());
     assert_eq!(state.auth_status, AuthStatus::Checking);
     assert!(state.auth_token.is_none());
-    assert!(!state.auth_in_progress);
+}
+
+#[tokio::test]
+async fn an_abandoned_auth_check_cannot_answer_a_new_request() {
+    let enter = || KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    let mut state = SetupState::new("~/Git-Same/GitHub");
+    state.step = SetupStep::Authenticate;
+
+    // Ask, walk away to the provider step, come back and ask again.
+    handle_key(&mut state, enter()).await;
+    let abandoned = state.auth_request;
+    handle_key(&mut state, KeyEvent::new(KeyCode::Left, KeyModifiers::NONE)).await;
+    assert_eq!(state.step, SetupStep::SelectProvider);
+    handle_key(&mut state, enter()).await;
+    assert_eq!(state.step, SetupStep::Authenticate);
+    assert_eq!(state.auth_status, AuthStatus::Pending);
+    handle_key(&mut state, enter()).await;
+    assert_eq!(state.auth_status, AuthStatus::Checking);
+    assert_ne!(state.auth_request, abandoned);
+
+    // The first check is back. It may be for another provider: dropped.
+    let late = git_same_core::setup::SetupAuthResult {
+        token: "token-of-the-first-check".to_string(),
+        username: None,
+    };
+    apply_auth_result(&mut state, abandoned, Ok(late));
+    assert_eq!(state.auth_status, AuthStatus::Checking);
+    assert!(state.auth_token.is_none());
+
+    // The check that was asked for last is taken.
+    let current = state.auth_request;
+    let fresh = git_same_core::setup::SetupAuthResult {
+        token: "token".to_string(),
+        username: None,
+    };
+    apply_auth_result(&mut state, current, Ok(fresh));
+    assert_eq!(state.auth_status, AuthStatus::Success);
+    assert_eq!(state.auth_token.as_deref(), Some("token"));
 }

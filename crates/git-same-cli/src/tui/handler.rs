@@ -78,11 +78,12 @@ pub async fn handle_event(app: &mut App, event: AppEvent, backend_tx: &Unbounded
                     // background, so "Checking" is drawn and keys still work.
                     if setup.step == SetupStep::Authenticate
                         && setup.auth_status == AuthStatus::Checking
-                        && !setup.auth_in_progress
+                        && setup.auth_request_started != setup.auth_request
                     {
-                        setup.auth_in_progress = true;
+                        setup.auth_request_started = setup.auth_request;
                         super::backend::spawn_setup_auth(
                             setup.build_workspace_provider(),
+                            setup.auth_request,
                             backend_tx.clone(),
                         );
                     }
@@ -274,10 +275,11 @@ async fn handle_setup_wizard_key(app: &mut App, key: KeyEvent) {
 /// cancelled (Esc, or the user left the Workspaces screen) or replaced.
 fn finish_org_edit_auth(
     app: &mut App,
+    request: u64,
     root: &std::path::Path,
     result: Result<SetupAuthResult, String>,
 ) {
-    if app.org_edit_auth.as_deref() != Some(root) {
+    if request != app.org_edit_request || app.org_edit_auth.as_deref() != Some(root) {
         return;
     }
     app.org_edit_auth = None;
@@ -433,12 +435,16 @@ fn handle_backend_message(
                 }
             }
         }
-        BackendMessage::SetupAuthFinished(result) => {
+        BackendMessage::SetupAuthFinished { request, result } => {
             if let Some(setup) = app.setup_state.as_mut() {
-                crate::setup::handler::apply_auth_result(setup, result);
+                crate::setup::handler::apply_auth_result(setup, request, result);
             }
         }
-        BackendMessage::OrgEditAuth { root, result } => finish_org_edit_auth(app, &root, result),
+        BackendMessage::OrgEditAuth {
+            request,
+            root,
+            result,
+        } => finish_org_edit_auth(app, request, &root, result),
         BackendMessage::SetupOrgsError(msg) => {
             if let Some(setup) = app.setup_state.as_mut() {
                 setup.org_discovery_in_progress = false;

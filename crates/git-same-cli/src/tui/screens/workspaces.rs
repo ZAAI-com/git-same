@@ -138,12 +138,19 @@ pub async fn handle_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSend
                     app.error_message = Some(
                         "Cannot edit organizations while this workspace is syncing".to_string(),
                     );
-                } else if app.org_edit_auth.is_none() {
+                } else if app.org_edit_auth.as_deref() != Some(ws.root_path.as_path()) {
                     // The picker opens when the authentication is back
                     // (`BackendMessage::OrgEditAuth`); until then the bottom
-                    // line says so and every key still works.
+                    // line says so and every key still works. Asking again
+                    // (for another workspace, or after Esc) replaces the
+                    // request: the answer to an older number is dropped.
                     app.org_edit_auth = Some(ws.root_path.clone());
-                    crate::tui::backend::spawn_org_edit_auth(ws, backend_tx.clone());
+                    app.org_edit_request += 1;
+                    crate::tui::backend::spawn_org_edit_auth(
+                        ws,
+                        app.org_edit_request,
+                        backend_tx.clone(),
+                    );
                 }
             }
         }

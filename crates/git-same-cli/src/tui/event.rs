@@ -42,11 +42,17 @@ pub enum BackendMessage {
     SetupOrgsDiscovered(Vec<OrgEntry>),
     /// Setup wizard org discovery failed.
     SetupOrgsError(String),
-    /// Setup wizard authentication finished.
-    SetupAuthFinished(Result<SetupAuthResult, String>),
+    /// The setup wizard's authentication check for request number `request`
+    /// is back (see `SetupState::auth_request`).
+    SetupAuthFinished {
+        request: u64,
+        result: Result<SetupAuthResult, String>,
+    },
     /// The authentication started by `[e]` (edit organizations) finished for
     /// the workspace at `root`.
     OrgEditAuth {
+        /// `App::org_edit_request` at the time `[e]` was pressed.
+        request: u64,
         root: PathBuf,
         result: Result<SetupAuthResult, String>,
     },

@@ -218,6 +218,11 @@ pub struct App {
     /// Workspaces screen or pressing Esc drops the request.
     pub org_edit_auth: Option<std::path::PathBuf>,
 
+    /// Number of the latest org edit authentication that was started. Its
+    /// answer is the only one taken: after `[e]`, Esc, `[e]` on the same
+    /// workspace, the first answer would otherwise pass for the second.
+    pub org_edit_request: u64,
+
     /// Whether status scan is in progress.
     pub status_loading: bool,
 
@@ -335,6 +340,7 @@ impl App {
             dry_run: false,
             error_message: None,
             org_edit_auth: None,
+            org_edit_request: 0,
             check_results: Vec::new(),
             checks_loading: false,
             sync_pull: false,

@@ -639,6 +639,7 @@ fn app_authenticating_an_org_edit() -> (App, WorkspaceConfig) {
     let (mut app, ws) = app_with_active_workspace(&["acme"]);
     app.screen = Screen::Workspaces;
     app.org_edit_auth = Some(ws.root_path.clone());
+    app.org_edit_request += 1;
     (app, ws)
 }
 
@@ -651,11 +652,41 @@ fn deliver_org_edit_auth(
     handle_backend_message(
         app,
         BackendMessage::OrgEditAuth {
+            request: app.org_edit_request,
             root: root.to_path_buf(),
             result,
         },
         &tx,
     );
+}
+
+#[test]
+fn org_edit_auth_of_an_abandoned_request_is_dropped() {
+    // [e], Esc, [e] on the same workspace: two requests for one root.
+    let (mut app, ws) = app_authenticating_an_org_edit();
+    let abandoned = app.org_edit_request;
+    app.org_edit_request += 1;
+    let (tx, _rx) = unbounded_channel();
+
+    handle_backend_message(
+        &mut app,
+        BackendMessage::OrgEditAuth {
+            request: abandoned,
+            root: ws.root_path.clone(),
+            result: Err("not logged in".to_string()),
+        },
+        &tx,
+    );
+    assert!(app.error_message.is_none());
+    assert_eq!(
+        app.org_edit_auth.as_deref(),
+        Some(ws.root_path.as_path()),
+        "the second request is still pending"
+    );
+
+    deliver_org_edit_auth(&mut app, &ws.root_path, auth_ok());
+    assert_eq!(app.screen, Screen::WorkspaceSetup);
+    assert!(app.setup_state.is_some());
 }
 
 #[test]
@@ -747,7 +778,7 @@ fn app_with_wizard_checking_auth() -> App {
     app.screen = Screen::WorkspaceSetup;
     let mut setup = SetupState::new("~/Git-Same/GitHub");
     setup.step = SetupStep::Authenticate;
-    setup.auth_status = crate::setup::state::AuthStatus::Checking;
+    setup.request_auth_check();
     setup.checks_triggered = true;
     app.setup_state = Some(setup);
     app
@@ -763,7 +794,7 @@ async fn wizard_auth_runs_in_the_background_once_per_request() {
     handle_event(&mut app, AppEvent::Tick, &tx).await;
     handle_event(&mut app, AppEvent::Tick, &tx).await;
     let setup = app.setup_state.as_ref().unwrap();
-    assert!(setup.auth_in_progress);
+    assert_eq!(setup.auth_request_started, setup.auth_request);
     assert_eq!(setup.auth_status, AuthStatus::Checking);
 
     let answer = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
@@ -779,7 +810,6 @@ async fn wizard_auth_runs_in_the_background_once_per_request() {
 
     handle_event(&mut app, answer, &tx).await;
     let setup = app.setup_state.as_ref().unwrap();
-    assert!(!setup.auth_in_progress);
     assert_eq!(setup.auth_status, AuthStatus::Success);
     assert_eq!(setup.auth_token.as_deref(), Some("test-token"));
     assert_eq!(
@@ -794,15 +824,83 @@ fn wizard_auth_answer_is_dropped_after_the_user_moved_on() {
     use crate::setup::state::AuthStatus;
     let mut app = app_with_wizard_checking_auth();
     let setup = app.setup_state.as_mut().unwrap();
-    setup.auth_in_progress = true;
+    let request = setup.auth_request;
+    setup.auth_request_started = request;
     setup.step = SetupStep::SelectProvider;
     setup.auth_status = AuthStatus::Pending;
 
     let (tx, _rx) = unbounded_channel();
-    handle_backend_message(&mut app, BackendMessage::SetupAuthFinished(auth_ok()), &tx);
+    let answer = BackendMessage::SetupAuthFinished {
+        request,
+        result: auth_ok(),
+    };
+    handle_backend_message(&mut app, answer, &tx);
 
     let setup = app.setup_state.as_ref().unwrap();
-    assert!(!setup.auth_in_progress, "a new request may start");
     assert_eq!(setup.auth_status, AuthStatus::Pending);
     assert!(setup.auth_token.is_none());
+}
+
+#[test]
+fn a_reopened_wizard_does_not_take_the_answer_of_the_one_before() {
+    use crate::setup::state::AuthStatus;
+    // The first wizard asked for a check and was closed while it ran.
+    let closed = app_with_wizard_checking_auth();
+    let abandoned = closed.setup_state.as_ref().unwrap().auth_request;
+
+    // A new wizard, at the same step, asks for its own check.
+    let mut app = app_with_wizard_checking_auth();
+    let current = app.setup_state.as_ref().unwrap().auth_request;
+    assert_ne!(current, abandoned, "numbers are not reused by a new wizard");
+    let (tx, _rx) = unbounded_channel();
+
+    let late = BackendMessage::SetupAuthFinished {
+        request: abandoned,
+        result: Err("gh is not installed".to_string()),
+    };
+    handle_backend_message(&mut app, late, &tx);
+    let setup = app.setup_state.as_ref().unwrap();
+    assert_eq!(setup.auth_status, AuthStatus::Checking);
+
+    let own = BackendMessage::SetupAuthFinished {
+        request: current,
+        result: auth_ok(),
+    };
+    handle_backend_message(&mut app, own, &tx);
+    let setup = app.setup_state.as_ref().unwrap();
+    assert_eq!(setup.auth_status, AuthStatus::Success);
+}
+
+#[tokio::test]
+async fn a_new_wizard_auth_request_starts_at_once_and_outdates_the_old_answer() {
+    use crate::setup::state::AuthStatus;
+    let mut app = app_with_wizard_checking_auth();
+    let (tx, mut rx) = unbounded_channel();
+    handle_event(&mut app, AppEvent::Tick, &tx).await;
+    let first = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        .await
+        .expect("the first check reports back")
+        .expect("backend event");
+
+    // Before that answer is handled the user asks again (after walking away
+    // and coming back, possibly for another provider).
+    app.setup_state.as_mut().unwrap().request_auth_check();
+    handle_event(&mut app, first, &tx).await;
+    let setup = app.setup_state.as_ref().unwrap();
+    assert_eq!(
+        setup.auth_status,
+        AuthStatus::Checking,
+        "the answer of the first check is not taken for the second"
+    );
+    assert!(setup.auth_token.is_none());
+
+    // The next tick starts the new request without waiting for anything.
+    handle_event(&mut app, AppEvent::Tick, &tx).await;
+    let second = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        .await
+        .expect("the second check reports back")
+        .expect("backend event");
+    handle_event(&mut app, second, &tx).await;
+    let setup = app.setup_state.as_ref().unwrap();
+    assert_eq!(setup.auth_status, AuthStatus::Success);
 }

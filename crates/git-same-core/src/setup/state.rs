@@ -2,6 +2,13 @@
 
 use crate::config::{WorkspaceConfig, WorkspaceProvider};
 use crate::types::ProviderKind;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Source of [`SetupState::auth_request`] numbers. One counter for the whole
+/// process, not one per wizard: a wizard that is closed and opened again is
+/// a new `SetupState`, and a check left over from the old one must not match
+/// the first request of the new one.
+static NEXT_AUTH_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 /// Which step of the wizard is active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,8 +93,14 @@ pub struct SetupState {
 
     // Step 3: Authentication
     pub auth_status: AuthStatus,
-    /// Whether a host is running the authentication for `AuthStatus::Checking`.
-    pub auth_in_progress: bool,
+    /// Number of the latest authentication check that was asked for, 0 before
+    /// the first. A check answers one request: an answer for another number
+    /// is dropped, so a check the user walked away from (in this wizard or
+    /// one opened before it) never stands in for a new one.
+    pub auth_request: u64,
+    /// The request a host has started a check for. Only a host that runs the
+    /// check in the background (the TUI) uses it, to start each request once.
+    pub auth_request_started: u64,
     pub username: Option<String>,
     pub auth_token: Option<String>,
 
@@ -213,7 +226,8 @@ impl SetupState {
             provider_choices,
             provider_index: 0,
             auth_status: AuthStatus::Pending,
-            auth_in_progress: false,
+            auth_request: 0,
+            auth_request_started: 0,
             username: None,
             auth_token: None,
             base_path,
@@ -396,6 +410,13 @@ impl SetupState {
                 SetupStep::Complete
             }
         };
+    }
+
+    /// Ask for the authentication check. The host runs it and hands the
+    /// answer back together with the [`Self::auth_request`] it was for.
+    pub fn request_auth_check(&mut self) {
+        self.auth_status = AuthStatus::Checking;
+        self.auth_request = NEXT_AUTH_REQUEST.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Move to the previous step.

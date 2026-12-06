@@ -382,9 +382,11 @@ async fn workspace_key_e_starts_authenticating_and_returns_at_once() {
         .expect("backend event");
     match answer {
         AppEvent::Backend(BackendMessage::OrgEditAuth {
+            request,
             root: for_root,
             result,
         }) => {
+            assert_eq!(request, app.org_edit_request);
             assert_eq!(for_root, root);
             assert!(result.is_ok());
         }
@@ -396,6 +398,57 @@ async fn workspace_key_e_starts_authenticating_and_returns_at_once() {
             .is_err(),
         "one request, one answer"
     );
+}
+
+#[tokio::test]
+async fn workspace_key_e_on_another_workspace_replaces_the_pending_request() {
+    let (mut app, first, second) = app_with_second_workspace_selected();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let key = KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE);
+
+    // [e] on the first workspace, then on the second before the answer is in.
+    app.workspace_index = 0;
+    handle_key(&mut app, key, &tx).await;
+    assert_eq!(
+        app.org_edit_auth.as_deref(),
+        Some(first.root_path.as_path())
+    );
+    app.workspace_index = 1;
+    handle_key(&mut app, key, &tx).await;
+    assert_eq!(
+        app.org_edit_auth.as_deref(),
+        Some(second.root_path.as_path()),
+        "the workspace asked for last is the one that opens"
+    );
+
+    // Both checks answer. The one for the first workspace is handled first.
+    let mut answers = Vec::new();
+    for _ in 0..2 {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .expect("the background authentication reports back")
+            .expect("backend event");
+        let for_first = matches!(
+            &event,
+            AppEvent::Backend(BackendMessage::OrgEditAuth { root, .. }) if *root == first.root_path
+        );
+        answers.push((!for_first, event));
+    }
+    answers.sort_by_key(|(for_second, _)| *for_second);
+    assert_eq!(
+        answers.iter().map(|(s, _)| *s).collect::<Vec<_>>(),
+        [false, true]
+    );
+    let mut answers = answers.into_iter().map(|(_, event)| event);
+
+    crate::tui::handler::handle_event(&mut app, answers.next().unwrap(), &tx).await;
+    assert!(app.setup_state.is_none(), "the replaced request is dropped");
+    assert_eq!(app.screen, Screen::Workspaces);
+
+    crate::tui::handler::handle_event(&mut app, answers.next().unwrap(), &tx).await;
+    assert_eq!(app.screen, Screen::WorkspaceSetup);
+    assert!(app.setup_state.is_some());
+    assert!(app.org_edit_auth.is_none());
 }
 
 #[test]

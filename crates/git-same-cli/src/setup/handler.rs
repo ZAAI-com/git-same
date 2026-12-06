@@ -95,7 +95,7 @@ async fn handle_step_forward(state: &mut SetupState) {
         }
         SetupStep::Authenticate => match state.auth_status.clone() {
             AuthStatus::Pending | AuthStatus::Failed(_) => {
-                state.auth_status = AuthStatus::Checking;
+                state.request_auth_check();
             }
             AuthStatus::Success => {
                 state.next_step();
@@ -182,7 +182,7 @@ async fn handle_auth(state: &mut SetupState, key: KeyEvent) {
                     // Ask for the check. It can take as long as four `gh`
                     // calls with a 10 s cap each, so the host runs it after
                     // drawing this state, not inside the key handler.
-                    state.auth_status = AuthStatus::Checking;
+                    state.request_auth_check();
                 }
                 AuthStatus::Success => {
                     state.next_step();
@@ -198,21 +198,26 @@ async fn handle_auth(state: &mut SetupState, key: KeyEvent) {
 }
 
 async fn do_authenticate(state: &mut SetupState) {
+    let request = state.auth_request;
     let ws_provider = state.build_workspace_provider();
     let result = authenticate_provider(ws_provider).await;
-    apply_auth_result(state, result);
+    apply_auth_result(state, request, result);
 }
 
-/// Take over the result of the check that `AuthStatus::Checking` asked for.
+/// Take over the result of the check that request number `request` asked for.
 ///
-/// A result that arrives after the user moved on (another step, or the check
-/// was abandoned) is dropped.
+/// A result that arrives after the user moved on is dropped: another step, or
+/// a newer request, which the user may have made for another provider after
+/// walking away from this one.
 pub(crate) fn apply_auth_result(
     state: &mut SetupState,
+    request: u64,
     result: std::result::Result<SetupAuthResult, String>,
 ) {
-    state.auth_in_progress = false;
-    if state.step != SetupStep::Authenticate || state.auth_status != AuthStatus::Checking {
+    if request != state.auth_request
+        || state.step != SetupStep::Authenticate
+        || state.auth_status != AuthStatus::Checking
+    {
         return;
     }
     match result {
