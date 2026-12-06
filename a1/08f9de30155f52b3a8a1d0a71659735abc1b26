@@ -1,0 +1,23 @@
+Cargo.toml
+  s_d986953c68a0a9::t_9ac4e2a1c067c7 26
+crates/git-same-core/Cargo.toml
+  s_d986953c68a0a9::t_9ac4e2a1c067c7 38-41
+Cargo.lock
+  s_d986953c68a0a9::t_60c3adbe11afa7 968-976,1647
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a108f9de30155f52b3a8a1d0a71659735abc1b26",
+  "prompts": {},
+  "sessions": {
+    "s_d986953c68a0a9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a9dc7125-76d8-4e2c-8d8b-fdf4b196ce50",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
