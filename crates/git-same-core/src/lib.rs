@@ -84,7 +84,9 @@ pub(crate) mod test_support {
 /// Re-export commonly used types for convenience.
 pub mod prelude {
     pub use crate::auth::{get_auth, get_auth_for_provider, AuthResult};
-    pub use crate::cache::{CacheManager, DiscoveryCache, SyncHistoryManager, CACHE_VERSION};
+    pub use crate::cache::{
+        CacheManager, DiscoveryCache, DiscoveryInputs, SyncHistoryManager, CACHE_VERSION,
+    };
     pub use crate::config::{
         Config, ConfigCloneOptions, FilterOptions, SyncMode as ConfigSyncMode, WorkspaceConfig,
         WorkspaceProvider,

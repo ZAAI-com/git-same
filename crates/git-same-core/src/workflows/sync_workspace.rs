@@ -127,6 +127,7 @@ pub async fn prepare_sync_workspace(
         .clone()
         .unwrap_or_else(|| request.config.structure.clone());
     let orchestrator = DiscoveryOrchestrator::new(filters, structure.clone());
+    let cache_inputs = orchestrator.cache_inputs(&request.workspace.provider);
 
     // Discover repos (cache first unless refresh)
     let mut repos = Vec::new();
@@ -135,7 +136,7 @@ pub async fn prepare_sync_workspace(
 
     if !request.refresh {
         if let Ok(cache_manager) = CacheManager::for_workspace(&request.workspace.root_path) {
-            if let Ok(Some(cache)) = cache_manager.load() {
+            if let Ok(Some(cache)) = cache_manager.load_for(&cache_inputs) {
                 let discovery_options = orchestrator.to_discovery_options();
                 used_cache = true;
                 cache_age_secs = Some(cache.age_secs());
@@ -180,8 +181,11 @@ pub async fn prepare_sync_workspace(
             let provider_label = request.workspace.provider.kind.slug().to_string();
             let mut repos_by_provider = HashMap::new();
             repos_by_provider.insert(provider_label, repos.clone());
-            let cache =
-                DiscoveryCache::new(auth.username.clone().unwrap_or_default(), repos_by_provider);
+            let cache = DiscoveryCache::new(
+                auth.username.clone().unwrap_or_default(),
+                cache_inputs,
+                repos_by_provider,
+            );
             if let Err(e) = cache_manager.save(&cache) {
                 warn!(
                     workspace = %request.workspace.root_path.display(),

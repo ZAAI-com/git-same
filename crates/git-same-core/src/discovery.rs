@@ -3,7 +3,8 @@
 //! This module coordinates repository discovery across providers
 //! and manages action planning for clone/sync operations.
 
-use crate::config::FilterOptions;
+use crate::cache::DiscoveryInputs;
+use crate::config::{FilterOptions, WorkspaceProvider};
 use crate::domain::RepoPathTemplate;
 use crate::git::GitOperations;
 use crate::operations::sync::LocalRepo;
@@ -43,6 +44,12 @@ impl DiscoveryOrchestrator {
             .with_forks(self.filters.include_forks)
             .with_orgs(self.filters.orgs.clone())
             .with_exclusions(self.filters.exclude_repos.clone())
+    }
+
+    /// What a discovery by this orchestrator against `provider` depends on,
+    /// for stamping and checking the discovery cache.
+    pub fn cache_inputs(&self, provider: &WorkspaceProvider) -> DiscoveryInputs {
+        DiscoveryInputs::new(provider, &self.filters)
     }
 
     /// Discovers repositories from a provider.
@@ -236,7 +243,7 @@ impl DiscoveryOrchestrator {
 ///
 /// A directory is a repo if it contains a `.git` entry (directory for normal
 /// repos, or a file for worktree/submodule gitlinks). Once a repo is found we
-/// stop descending into it — we only care about repo roots, not files inside.
+/// stop descending into it: we only care about repo roots, not files inside.
 ///
 /// - `max_depth` caps recursion depth (the root itself is depth 0).
 /// - `exclude` is matched against directory **names** (not full paths), so

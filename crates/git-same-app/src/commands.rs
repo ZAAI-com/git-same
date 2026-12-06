@@ -1384,7 +1384,7 @@ async fn read_workspace_structure_inner(
         Ok(None) | Err(_) => match discover_structure_repos(&workspace, &orchestrator).await {
             Ok(repos) => {
                 source = "remote".to_string();
-                save_structure_cache(&workspace, &provider_name, &repos);
+                save_structure_cache(&workspace, &orchestrator, &provider_name, &repos);
                 repos
             }
             Err(err) => {
@@ -1425,7 +1425,8 @@ fn load_structure_cache(
     workspace: &WorkspaceConfig,
     orchestrator: &DiscoveryOrchestrator,
 ) -> anyhow::Result<Option<(Vec<OwnedRepo>, u64)>> {
-    let Some(cache) = CacheManager::for_workspace(&workspace.root_path)?.load()? else {
+    let inputs = orchestrator.cache_inputs(&workspace.provider);
+    let Some(cache) = CacheManager::for_workspace(&workspace.root_path)?.load_for(&inputs)? else {
         return Ok(None);
     };
     let age_secs = cache.age_secs();
@@ -1459,13 +1460,22 @@ async fn discover_structure_repos(
         .map_err(|err| err.to_string())
 }
 
-fn save_structure_cache(workspace: &WorkspaceConfig, provider_name: &str, repos: &[OwnedRepo]) {
+fn save_structure_cache(
+    workspace: &WorkspaceConfig,
+    orchestrator: &DiscoveryOrchestrator,
+    provider_name: &str,
+    repos: &[OwnedRepo],
+) {
     let Ok(cache_manager) = CacheManager::for_workspace(&workspace.root_path) else {
         return;
     };
     let mut repos_by_provider = HashMap::new();
     repos_by_provider.insert(provider_name.to_string(), repos.to_vec());
-    let cache = DiscoveryCache::new(workspace.username.clone(), repos_by_provider);
+    let cache = DiscoveryCache::new(
+        workspace.username.clone(),
+        orchestrator.cache_inputs(&workspace.provider),
+        repos_by_provider,
+    );
     let _ = cache_manager.save(&cache);
 }
 
