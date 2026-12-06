@@ -1,0 +1,13 @@
+# cargo audit (locally and in the S1/S2 audit-check jobs) reads this file.
+
+[advisories]
+ignore = [
+    # RUSTSEC-2026-0543: chrono is unmaintained. git-same moved to jiff, and
+    # chrono now sits in Cargo.lock only as a weak optional dependency of
+    # serde_with (via tauri-utils) that nothing enables, so it is never
+    # compiled. Cargo writes such dependencies into the lockfile anyway, and
+    # cargo audit reads only the lockfile. The "Check that chrono is not
+    # compiled" step in S1/S2 fails if that changes, and asks for this entry
+    # to be dropped once chrono leaves Cargo.lock.
+    "RUSTSEC-2026-0543",
+]

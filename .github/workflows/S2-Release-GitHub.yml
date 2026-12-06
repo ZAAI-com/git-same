@@ -184,6 +184,23 @@ jobs:
         with:
           tool: cargo-audit
 
+      # .cargo/audit.toml ignores RUSTSEC-2026-0543 (chrono unmaintained)
+      # because chrono is only a weak optional dependency of serde_with in
+      # Cargo.lock and is never compiled. Fail as soon as any target would
+      # compile it, so the ignore cannot hide a real chrono dependency.
+      - name: Check that chrono is not compiled
+        run: |
+          if ! grep -qx 'name = "chrono"' Cargo.lock; then
+            echo "::warning::chrono left Cargo.lock: drop the RUSTSEC-2026-0543 ignore from .cargo/audit.toml"
+            exit 0
+          fi
+          out="$(cargo tree --locked --workspace --target all -e normal,build,dev -i chrono)"
+          if [ -n "$out" ]; then
+            echo "::error::chrono is compiled again, so the RUSTSEC-2026-0543 ignore in .cargo/audit.toml no longer holds"
+            echo "$out"
+            exit 1
+          fi
+
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
