@@ -442,14 +442,23 @@ async fn start_monitor() -> (
         )
         .await
     });
+    // Wait for an answer, not for the socket file: the file appears when the
+    // listener binds, a moment before it accepts, and a client that connects
+    // in between is refused.
+    let client = crate::ipc::UnixSocketClient::new(socket);
+    let mut answered = false;
     for _ in 0..200 {
-        if socket.exists() {
+        let ping = client
+            .request("PING", std::time::Duration::from_millis(500))
+            .await;
+        if matches!(ping, Ok(crate::ipc::Reply::Answered(_))) {
+            answered = true;
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
-    assert!(socket.exists(), "the monitor never bound its socket");
-    (dir, crate::ipc::UnixSocketClient::new(socket), stop, task)
+    assert!(answered, "the monitor never answered on its socket");
+    (dir, client, stop, task)
 }
 
 #[cfg(unix)]
