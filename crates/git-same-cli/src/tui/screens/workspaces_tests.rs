@@ -338,6 +338,11 @@ async fn workspace_enter_reopens_the_syncing_workspace() {
     let (mut app, active, _other) = app_with_second_workspace_selected();
     app.workspace_index = 0;
     app.operation_state = running(Operation::Sync);
+    // What the running sync discovered.
+    app.all_repos = vec![git_same_core::types::OwnedRepo::new(
+        "acme",
+        git_same_core::types::Repo::test("rocket", "acme"),
+    )];
 
     press(&mut app, KeyCode::Enter).await;
 
@@ -347,6 +352,11 @@ async fn workspace_enter_reopens_the_syncing_workspace() {
         Some(&active.root_path)
     );
     assert!(app.error_message.is_none());
+    assert_eq!(
+        app.all_repos.len(),
+        1,
+        "the dashboard keeps the totals of the sync that is still running"
+    );
 }
 
 #[tokio::test]

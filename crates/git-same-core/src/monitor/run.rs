@@ -467,10 +467,12 @@ where
                     JobOutcome::Full { result, took: started.elapsed() }
                 }));
             },
-            Some(repo_path) = fs_rx.recv() => {
-                pending.insert(repo_path);
-                flush.file_changed(Instant::now());
-            },
+            // A flush that is due goes ahead of the file events: a build that
+            // keeps this queue non-empty would otherwise hold back a queued
+            // `REFRESH <path>` for as long as it writes. The file debounce
+            // keeps its meaning, since `quiet_at` is only due once no event
+            // was read for the whole window.
+            //
             // The expression is built even while the branch is disabled, so
             // it needs a value when nothing is pending.
             _ = tokio::time::sleep_until(flush_at.unwrap_or(next_full_scan)),
@@ -507,6 +509,10 @@ where
                         JobOutcome::Flush { status: snapshot, changed }
                     }));
                 }
+            },
+            Some(repo_path) = fs_rx.recv() => {
+                pending.insert(repo_path);
+                flush.file_changed(Instant::now());
             },
         }
 

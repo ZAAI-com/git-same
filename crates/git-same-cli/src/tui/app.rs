@@ -371,8 +371,16 @@ impl App {
     }
 
     /// Select a workspace and navigate to dashboard.
+    ///
+    /// A switch starts from nothing. Re-opening the workspace that is
+    /// already active keeps what is discovered and scanned for it (a running
+    /// sync may just have filled it in) and only asks for a fresh status scan.
     pub fn select_workspace(&mut self, index: usize) {
         if let Some(ws) = self.workspaces.get(index).cloned() {
+            let reopened = self
+                .active_workspace
+                .as_ref()
+                .is_some_and(|active| active.root_path == ws.root_path);
             self.base_path = Some(ws.expanded_base_path());
             // Load sync history for this workspace
             self.sync_history =
@@ -380,7 +388,11 @@ impl App {
                     .and_then(|m| m.load())
                     .unwrap_or_default();
             self.active_workspace = Some(ws);
-            self.reset_discovered_data();
+            if reopened {
+                self.last_status_scan = None;
+            } else {
+                self.reset_discovered_data();
+            }
         }
     }
 
