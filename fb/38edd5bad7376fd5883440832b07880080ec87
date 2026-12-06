@@ -1,0 +1,28 @@
+crates/git-same-core/src/monitor/run.rs
+  s_1d726f93ac8495::t_eae1b302abbc33 370,572-581
+  s_1d726f93ac8495::t_97bc7fcc963a3f 69-71,363-366,369,472-474,476-479,481,487-513,515-532
+  s_1d726f93ac8495::t_a3d5835b3f806f 354-355,398,452,461,514,802,805,810
+  s_1d726f93ac8495::t_76a35c8a19aa2a 792-796,799
+  s_1d726f93ac8495::t_5be708e2ba56fa 582-583
+crates/git-same-core/src/monitor/run_tests.rs
+  s_1d726f93ac8495::t_a3d5835b3f806f 357-358,362,373-378,382-390,542-543,545-562,566-576
+  s_1d726f93ac8495::t_eae1b302abbc33 331-344,544,563-565
+  s_1d726f93ac8495::t_97bc7fcc963a3f 254-258,284-285,292,295,300-301,304,318,320,324-328
+  s_1d726f93ac8495::t_218c4e0545a885 329-330,577-584
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fb38edd5bad7376fd5883440832b07880080ec87",
+  "prompts": {},
+  "sessions": {
+    "s_1d726f93ac8495": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18b103f2-79bc-429c-b190-ca68c9168738",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
