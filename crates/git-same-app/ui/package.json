@@ -3,7 +3,7 @@
   "private": true,
   "version": "3.4.0",
   "type": "module",
-  "packageManager": "pnpm@11.28.6+sha512.55d90390c3b39042f1505a2697789f0256c6d95bb28bdd7cb731af1887c9f2629ef581acb9f4e4ec772024c8203c2aed22a03299b97103fdcf32668e905d0024",
+  "packageManager": "pnpm@12.26.0+sha512.5b4e5e08e703dcbc8bfe091e747d1cf70b3449d96da39137b050cb4904f3eaa4ce3cf9e45fb09a3290a64f03d8e8b370f95b90ef9a937fd00fb39f83348345a9",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port ${GIT_SAME_APP_PORT:-${CONDUCTOR_PORT:-${PORT:-1420}}} --strictPort",
     "build": "vite build",
@@ -11,7 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@lucide/svelte": "^1.87.0",
+    "@lucide/svelte": "^1.88.0",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "svelte": "^5.60.2",
@@ -24,10 +24,5 @@
     "typescript": "^6.0.3",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
   }
 }
