@@ -1,0 +1,21 @@
+crates/git-same-cli/src/tui/handler.rs
+  s_1d726f93ac8495::t_94d332e92fd6f9 317-320,326-330
+crates/git-same-cli/src/tui/handler_tests.rs
+  s_1d726f93ac8495::t_e870ae7c1a2b95 557-568,582
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ecc9e3736ecf0cf6b60866508b7281df331bafb2",
+  "prompts": {},
+  "sessions": {
+    "s_1d726f93ac8495": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18b103f2-79bc-429c-b190-ca68c9168738",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
