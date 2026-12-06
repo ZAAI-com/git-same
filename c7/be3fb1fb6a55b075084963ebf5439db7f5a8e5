@@ -1,0 +1,23 @@
+crates/git-same-cli/src/commands/refresh.rs
+  s_d986953c68a0a9::t_64a0130e35356c 20-22,65-67,84,103
+  s_d986953c68a0a9::t_5412ccdf4ebdee 54
+macos/Shared/SocketProtocol.swift
+  s_d986953c68a0a9::t_5412ccdf4ebdee 32,104,109-112,119,122
+  s_d986953c68a0a9::t_fa68a6f8284be9 15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c7be3fb1fb6a55b075084963ebf5439db7f5a8e5",
+  "prompts": {},
+  "sessions": {
+    "s_d986953c68a0a9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a9dc7125-76d8-4e2c-8d8b-fdf4b196ce50",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
