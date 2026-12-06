@@ -14,7 +14,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{debug, trace};
 
 /// Apple's `/usr/bin/git`: a launcher that looks up the active developer
@@ -658,6 +658,8 @@ impl GitOperations for ShellGit {
         // so a `config/.env` in an ignored `config/` is still found. Usually
         // one call; thousands of folders would not fit one command line.
         let specs: Vec<String> = dirs.iter().map(|d| format!(":(literal){d}")).collect();
+        let started = Instant::now();
+        let (mut listed, mut kept) = (0usize, 0usize);
         for batch in batch_by_bytes(&specs, PATHSPEC_BATCH_BYTES) {
             let mut args = vec![
                 "ls-files",
@@ -669,7 +671,24 @@ impl GitOperations for ShellGit {
             ];
             args.extend(batch.iter().map(String::as_str));
             let inside = self.run_git_nul_separated(&args, repo_path)?;
-            files.extend(split_ignored_entries(&inside, skip_dirs).0);
+            let inside_files = split_ignored_entries(&inside, skip_dirs).0;
+            listed += inside.split('\0').filter(|entry| !entry.is_empty()).count();
+            kept += inside_files.len();
+            files.extend(inside_files);
+        }
+        // `listed - kept` is what git walked for nothing: files in a
+        // dependency folder nested inside a collapsed folder. Git cannot
+        // prune those by name, so this is the number to watch before that
+        // walk is worth replacing.
+        if !specs.is_empty() {
+            debug!(
+                repo = %repo_path.display(),
+                folders = specs.len(),
+                listed,
+                kept,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "Looked inside ignored folders"
+            );
         }
 
         // An untracked folder holding only ignored files is listed both as
