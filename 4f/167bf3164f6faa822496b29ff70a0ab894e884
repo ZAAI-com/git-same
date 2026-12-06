@@ -1,0 +1,79 @@
+crates/git-same-core/src/setup/state.rs
+  s_ce02e29470798a::t_f2992f825b4ae1 52
+  s_ce02e29470798a::t_d239189503c84f 157-159,287
+  s_ce02e29470798a::t_b31e9091bc9510 7-11,40-51,53-54,145-156,283-286,455-492,500,506
+  s_ce02e29470798a::t_f9edfefd1a0f36 160
+crates/git-same-cli/src/setup/handler.rs
+  s_ce02e29470798a::t_2b44c4e56b19a8 8-9,16-25,28,50,59,133,630-631,637-639,647-688,714-717
+crates/git-same-cli/src/tui/backend.rs
+  s_ce02e29470798a::t_5b7dc60c59a11b 14
+  s_ce02e29470798a::t_ac414f8f1d6cda 321-331
+  s_ce02e29470798a::t_1029b38ae85183 332-337
+crates/git-same-cli/src/tui/event.rs
+  s_ce02e29470798a::t_ac414f8f1d6cda 52-57
+crates/git-same-core/src/lib.rs
+  s_ce02e29470798a::t_e4ed4e6b4c4054 116,118
+crates/git-same-cli/src/setup/ui.rs
+  s_ce02e29470798a::t_12fbcfb43d9bcd 377-402
+crates/git-same-cli/src/setup/mod.rs
+  s_ce02e29470798a::t_104e5f1549b59a 99-117
+crates/git-same-cli/src/setup/ui_tests.rs
+  s_ce02e29470798a::t_0a6c778f248f25 46-63
+crates/git-same-cli/src/tui/handler_tests.rs
+  s_ce02e29470798a::t_20d160a7db2ba5 57-62,80-85,101-106,1119,1196-1200
+  s_ce02e29470798a::t_9c607a658f9e4d 1019-1118,1120-1195,1201-1290
+  s_e0c00773599397::t_9130622b4496cf 56,79,100
+crates/git-same-cli/src/setup/screens/orgs.rs
+  s_ce02e29470798a::t_890c8a258b8b34 52-62
+crates/git-same-cli/src/setup/screens/orgs_tests.rs
+  s_ce02e29470798a::t_0a6c778f248f25 244-250,254-258
+  s_ce02e29470798a::t_f2992f825b4ae1 251-253
+crates/git-same-core/src/setup/state_tests.rs
+  s_ce02e29470798a::t_0c8d50cdb78975 291-293,297-348
+  s_ce02e29470798a::t_f2992f825b4ae1 294-296
+crates/git-same-cli/src/setup/handler_tests.rs
+  s_ce02e29470798a::t_785f8da21f6886 916-1018,1024-1117
+  s_ce02e29470798a::t_20d160a7db2ba5 1019-1023
+crates/git-same-cli/src/tui/handler.rs
+  s_ce02e29470798a::t_5b7dc60c59a11b 77,188-191,197,231-249,255-274,525-539
+  s_ce02e29470798a::t_3039ab00fca575 540
+crates/git-same-cli/src/setup/screens/mod.rs
+  s_ce02e29470798a::t_6ac3a1462729fd 11-15
+crates/git-same-cli/src/setup/screens/confirm_tests.rs
+  s_ce02e29470798a::t_b2b8bb2a277a27 59,62-71
+  s_ce02e29470798a::t_a05838546b3739 72
+crates/git-same-core/src/setup/mod.rs
+  s_ce02e29470798a::t_e4ed4e6b4c4054 18,130-134,140-156,158-162,164-176,179-188,242-250,262-264
+  s_ce02e29470798a::t_f2992f825b4ae1 135-139
+crates/git-same-cli/src/setup/screens/confirm.rs
+  s_ce02e29470798a::t_890c8a258b8b34 84-104
+crates/git-same-core/src/setup/mod_tests.rs
+  s_ce02e29470798a::t_d982cdba1f4648 346-419,424-438,442-448,453-454
+  s_ce02e29470798a::t_20d160a7db2ba5 420-423,439-441,449-452
+.claude/CLAUDE.md
+  s_ce02e29470798a::t_0c2e8c482fc720 58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4f167bf3164f6faa822496b29ff70a0ab894e884",
+  "prompts": {},
+  "sessions": {
+    "s_ce02e29470798a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "701f4e1b-4b5e-4257-b686-5fcf3095a3cc",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    },
+    "s_e0c00773599397": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3ab81c64-0d96-4566-9060-2be18285cf13",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
