@@ -22,21 +22,22 @@ serde_json = { workspace = true }
 toml = { workspace = true }
 indicatif = { workspace = true }
 console = { workspace = true }
-directories = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
 shellexpand = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
-futures = { workspace = true }
 tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
 notify = { workspace = true }
 sha2 = { workspace = true }
 toml_edit = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
+
+# Only `Config::default_path` off macOS uses it (macOS pins ~/.config/git-same).
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+directories = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

@@ -213,6 +213,16 @@ pub struct App {
     /// Setup wizard state (active when on SetupWizard screen).
     pub setup_state: Option<SetupState>,
 
+    /// Root of the workspace whose org edit (`[e]`) is authenticating in the
+    /// background. The picker opens when the result arrives; leaving the
+    /// Workspaces screen or pressing Esc drops the request.
+    pub org_edit_auth: Option<std::path::PathBuf>,
+
+    /// Number of the latest org edit authentication that was started. Its
+    /// answer is the only one taken: after `[e]`, Esc, `[e]` on the same
+    /// workspace, the first answer would otherwise pass for the second.
+    pub org_edit_request: u64,
+
     /// Whether status scan is in progress.
     pub status_loading: bool,
 
@@ -329,6 +339,8 @@ impl App {
             filter_active: false,
             dry_run: false,
             error_message: None,
+            org_edit_auth: None,
+            org_edit_request: 0,
             check_results: Vec::new(),
             checks_loading: false,
             sync_pull: false,
@@ -365,8 +377,16 @@ impl App {
     }
 
     /// Select a workspace and navigate to dashboard.
+    ///
+    /// A switch starts from nothing. Re-opening the workspace that is
+    /// already active keeps what is discovered and scanned for it (a running
+    /// sync may just have filled it in) and only asks for a fresh status scan.
     pub fn select_workspace(&mut self, index: usize) {
         if let Some(ws) = self.workspaces.get(index).cloned() {
+            let reopened = self
+                .active_workspace
+                .as_ref()
+                .is_some_and(|active| active.root_path == ws.root_path);
             self.base_path = Some(ws.expanded_base_path());
             // Load sync history for this workspace
             self.sync_history =
@@ -374,13 +394,41 @@ impl App {
                     .and_then(|m| m.load())
                     .unwrap_or_default();
             self.active_workspace = Some(ws);
-            // Reset discovered data when switching workspace
-            self.repos_by_org.clear();
-            self.all_repos.clear();
-            self.orgs.clear();
-            self.local_repos.clear();
-            self.last_status_scan = None;
+            if reopened {
+                self.last_status_scan = None;
+            } else {
+                self.reset_discovered_data();
+            }
         }
+    }
+
+    /// Whether a sync is discovering or running.
+    ///
+    /// A sync always works on the active workspace: it starts there, and the
+    /// Workspaces screen and the setup wizard keep that workspace active
+    /// until the sync is done.
+    pub fn sync_in_progress(&self) -> bool {
+        matches!(
+            &self.operation_state,
+            OperationState::Discovering {
+                operation: Operation::Sync,
+                ..
+            } | OperationState::Running {
+                operation: Operation::Sync,
+                ..
+            }
+        )
+    }
+
+    /// Drop what was discovered and scanned for the active workspace. Used
+    /// when the workspace is switched or its orgs change, so the dashboard
+    /// never shows repos of another workspace or of a deselected org.
+    pub fn reset_discovered_data(&mut self) {
+        self.repos_by_org.clear();
+        self.all_repos.clear();
+        self.orgs.clear();
+        self.local_repos.clear();
+        self.last_status_scan = None;
     }
 
     /// Navigate to a new screen, pushing current onto the stack.

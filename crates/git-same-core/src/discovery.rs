@@ -3,7 +3,8 @@
 //! This module coordinates repository discovery across providers
 //! and manages action planning for clone/sync operations.
 
-use crate::config::FilterOptions;
+use crate::cache::DiscoveryInputs;
+use crate::config::{FilterOptions, WorkspaceProvider};
 use crate::domain::RepoPathTemplate;
 use crate::git::GitOperations;
 use crate::operations::sync::LocalRepo;
@@ -43,6 +44,12 @@ impl DiscoveryOrchestrator {
             .with_forks(self.filters.include_forks)
             .with_orgs(self.filters.orgs.clone())
             .with_exclusions(self.filters.exclude_repos.clone())
+    }
+
+    /// What a discovery by this orchestrator against `provider` depends on,
+    /// for stamping and checking the discovery cache.
+    pub fn cache_inputs(&self, provider: &WorkspaceProvider) -> DiscoveryInputs {
+        DiscoveryInputs::new(provider, &self.filters)
     }
 
     /// Discovers repositories from a provider.
@@ -236,7 +243,7 @@ impl DiscoveryOrchestrator {
 ///
 /// A directory is a repo if it contains a `.git` entry (directory for normal
 /// repos, or a file for worktree/submodule gitlinks). Once a repo is found we
-/// stop descending into it — we only care about repo roots, not files inside.
+/// stop descending into it: we only care about repo roots, not files inside.
 ///
 /// - `max_depth` caps recursion depth (the root itself is depth 0).
 /// - `exclude` is matched against directory **names** (not full paths), so
@@ -252,90 +259,112 @@ pub fn find_git_repos(
     max_depth: usize,
     exclude: &HashSet<String>,
 ) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = Vec::new();
-    let mut found_set: HashSet<PathBuf> = HashSet::new();
-    let mut visited: HashSet<PathBuf> = HashSet::new();
+    find_git_repos_until(roots, max_depth, exclude, &|| false)
+}
+
+/// [`find_git_repos`] that can be interrupted.
+///
+/// `should_stop` is asked before every folder. Once it answers `true` the
+/// walk ends and returns what it has found so far, so a caller that asked it
+/// to stop must treat the result as incomplete. A walk over a large root
+/// takes many seconds, and without this a monitor shutting down has to wait
+/// for all of it.
+pub fn find_git_repos_until(
+    roots: &[PathBuf],
+    max_depth: usize,
+    exclude: &HashSet<String>,
+    should_stop: &dyn Fn() -> bool,
+) -> Vec<PathBuf> {
+    let mut walk = RepoWalk {
+        max_depth,
+        exclude,
+        should_stop,
+        stopped: false,
+        found: Vec::new(),
+        found_set: HashSet::new(),
+        visited: HashSet::new(),
+    };
 
     for root in roots {
         let Ok(canonical_root) = std::fs::canonicalize(root) else {
             continue;
         };
-        walk_for_repos(
-            &canonical_root,
-            0,
-            max_depth,
-            exclude,
-            &mut found,
-            &mut found_set,
-            &mut visited,
-        );
+        walk.visit(&canonical_root, 0);
     }
 
-    found
+    walk.found
 }
 
-fn walk_for_repos(
-    path: &Path,
-    depth: usize,
+/// State of one [`find_git_repos_until`] walk.
+struct RepoWalk<'a> {
     max_depth: usize,
-    exclude: &HashSet<String>,
-    found: &mut Vec<PathBuf>,
-    found_set: &mut HashSet<PathBuf>,
-    visited: &mut HashSet<PathBuf>,
-) {
-    if !visited.insert(path.to_path_buf()) {
-        return;
-    }
+    exclude: &'a HashSet<String>,
+    should_stop: &'a dyn Fn() -> bool,
+    /// Set once `should_stop` answered `true`; it is not asked again.
+    stopped: bool,
+    found: Vec<PathBuf>,
+    found_set: HashSet<PathBuf>,
+    visited: HashSet<PathBuf>,
+}
 
-    // A repo is identified by the presence of a `.git` entry (dir or file).
-    // `symlink_metadata` is cheaper than `metadata` and doesn't follow links.
-    if std::fs::symlink_metadata(path.join(".git")).is_ok() {
-        if found_set.insert(path.to_path_buf()) {
-            found.push(path.to_path_buf());
+impl RepoWalk<'_> {
+    fn visit(&mut self, path: &Path, depth: usize) {
+        if self.stopped {
+            return;
         }
-        return; // don't descend into a repo's own tree
-    }
+        if (self.should_stop)() {
+            self.stopped = true;
+            return;
+        }
+        if !self.visited.insert(path.to_path_buf()) {
+            return;
+        }
 
-    if depth >= max_depth {
-        return;
-    }
+        // A repo is identified by the presence of a `.git` entry (dir or file).
+        // `symlink_metadata` is cheaper than `metadata` and doesn't follow links.
+        if std::fs::symlink_metadata(path.join(".git")).is_ok() {
+            if self.found_set.insert(path.to_path_buf()) {
+                self.found.push(path.to_path_buf());
+            }
+            return; // don't descend into a repo's own tree
+        }
 
-    let Ok(entries) = std::fs::read_dir(path) else {
-        return;
-    };
+        if depth >= self.max_depth {
+            return;
+        }
 
-    for entry in entries.flatten() {
-        let Ok(file_type) = entry.file_type() else {
-            continue;
+        let Ok(entries) = std::fs::read_dir(path) else {
+            return;
         };
-        if !file_type.is_dir() {
-            continue;
-        }
 
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
+        for entry in entries.flatten() {
+            if self.stopped {
+                return;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if !file_type.is_dir() {
+                continue;
+            }
 
-        // Skip excluded names and hidden dirs (hidden dirs rarely contain
-        // repos we care about; `.git-same`, `.Trash` etc. already excluded
-        // by name list but this is a belt-and-braces).
-        if exclude.contains(name_str.as_ref()) {
-            continue;
-        }
-        if name_str.starts_with('.') {
-            continue;
-        }
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
 
-        let child = entry.path();
-        let canonical_child = std::fs::canonicalize(&child).unwrap_or(child);
-        walk_for_repos(
-            &canonical_child,
-            depth + 1,
-            max_depth,
-            exclude,
-            found,
-            found_set,
-            visited,
-        );
+            // Skip excluded names and hidden dirs (hidden dirs rarely contain
+            // repos we care about; `.git-same`, `.Trash` etc. already excluded
+            // by name list but this is a belt-and-braces).
+            if self.exclude.contains(name_str.as_ref()) {
+                continue;
+            }
+            if name_str.starts_with('.') {
+                continue;
+            }
+
+            let child = entry.path();
+            let canonical_child = std::fs::canonicalize(&child).unwrap_or(child);
+            self.visit(&canonical_child, depth + 1);
+        }
     }
 }
 

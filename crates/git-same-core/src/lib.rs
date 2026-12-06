@@ -50,12 +50,43 @@ pub(crate) mod test_support {
     pub(crate) fn lock_env() -> std::sync::MutexGuard<'static, ()> {
         ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// Points `GIT_SAME_CONFIG_DIR` at a folder until dropped, holding
+    /// [`ENV_LOCK`] for that time. A redirected config also keeps a test away
+    /// from the real user's control lock.
+    pub(crate) struct RedirectedConfigDir {
+        original: Option<std::ffi::OsString>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl RedirectedConfigDir {
+        pub(crate) fn to(dir: &std::path::Path) -> Self {
+            let lock = lock_env();
+            let original = std::env::var_os("GIT_SAME_CONFIG_DIR");
+            std::env::set_var("GIT_SAME_CONFIG_DIR", dir);
+            Self {
+                original,
+                _lock: lock,
+            }
+        }
+    }
+
+    impl Drop for RedirectedConfigDir {
+        fn drop(&mut self) {
+            match self.original.take() {
+                Some(value) => std::env::set_var("GIT_SAME_CONFIG_DIR", value),
+                None => std::env::remove_var("GIT_SAME_CONFIG_DIR"),
+            }
+        }
+    }
 }
 
 /// Re-export commonly used types for convenience.
 pub mod prelude {
     pub use crate::auth::{get_auth, get_auth_for_provider, AuthResult};
-    pub use crate::cache::{CacheManager, DiscoveryCache, SyncHistoryManager, CACHE_VERSION};
+    pub use crate::cache::{
+        CacheManager, DiscoveryCache, DiscoveryInputs, SyncHistoryManager, CACHE_VERSION,
+    };
     pub use crate::config::{
         Config, ConfigCloneOptions, FilterOptions, SyncMode as ConfigSyncMode, WorkspaceConfig,
         WorkspaceProvider,

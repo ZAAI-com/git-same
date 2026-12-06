@@ -1,4 +1,4 @@
-//! Sync progress screen — real-time metrics during sync, enriched summary after.
+//! Sync progress screen: real-time metrics during sync, enriched summary after.
 
 use ratatui::{
     layout::{Alignment, Constraint, Layout, Position, Rect},
@@ -308,10 +308,16 @@ fn render_bottom_actions(app: &App, frame: &mut Frame, area: Rect) {
             Span::styled(" History", dim),
         ]);
     }
-    frame.render_widget(
-        Paragraph::new(vec![Line::from(action_spans)]).centered(),
-        rows[0],
-    );
+    // An error takes the place of the hints until the next key: a sync that
+    // could not start, or a `last_synced` stamp that could not be written.
+    let actions = match &app.error_message {
+        Some(message) => Line::from(Span::styled(
+            format!("Error: {}", message),
+            Style::default().fg(Color::Red),
+        )),
+        None => Line::from(action_spans),
+    };
+    frame.render_widget(Paragraph::new(vec![actions]).centered(), rows[0]);
 
     let nav_cols =
         Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).split(rows[1]);

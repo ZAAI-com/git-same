@@ -1,4 +1,4 @@
-//! Workspace screen — two-pane layout with workspace list (left) and detail (right).
+//! Workspace screen: two-pane layout with workspace list (left) and detail (right).
 //!
 //! Left sidebar lists all workspaces plus a "Create New Workspace" entry.
 //! Right panel shows detail for the selected workspace or a create prompt.
@@ -22,7 +22,9 @@ use crate::banner::render_banner;
 use crate::setup::state::SetupState;
 use crate::tui::app::{App, Screen, WorkspacePane};
 use crate::tui::event::{AppEvent, BackendMessage};
-use git_same_core::config::{Config, SyncMode, WorkspaceConfig, WorkspaceManager};
+use git_same_core::config::{
+    with_config_lock, Config, SyncMode, WorkspaceConfig, WorkspaceManager,
+};
 
 #[cfg(test)]
 static OPEN_WORKSPACE_FOLDER_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -69,7 +71,10 @@ pub async fn handle_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSend
             app.workspace_detail_scroll = 0;
         }
         KeyCode::Enter => {
-            if app.workspace_index < num_ws {
+            if leaves_syncing_workspace(app, app.workspace_index) {
+                app.error_message =
+                    Some("Cannot switch workspaces while a sync is running".to_string());
+            } else if app.workspace_index < num_ws {
                 // Select workspace and go to dashboard
                 app.select_workspace(app.workspace_index);
                 app.screen = Screen::Dashboard;
@@ -108,8 +113,12 @@ pub async fn handle_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSend
                 let new_default = Some(ws_path);
                 let tx = backend_tx.clone();
                 let default_clone = new_default.clone();
-                tokio::spawn(async move {
-                    match Config::save_default_workspace(default_clone.as_deref()) {
+                // Blocking: the write waits for the config lock.
+                tokio::task::spawn_blocking(move || {
+                    let saved = with_config_lock(|| {
+                        Config::save_default_workspace(default_clone.as_deref())
+                    });
+                    match saved {
                         Ok(()) => {
                             let _ = tx.send(AppEvent::Backend(
                                 BackendMessage::DefaultWorkspaceUpdated(default_clone),
@@ -124,6 +133,28 @@ pub async fn handle_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSend
                 });
             }
         }
+        KeyCode::Char('e') if app.workspace_index < num_ws => {
+            if let Some(ws) = app.workspaces.get(app.workspace_index).cloned() {
+                if is_being_synced(app, &ws) {
+                    app.error_message = Some(
+                        "Cannot edit organizations while this workspace is syncing".to_string(),
+                    );
+                } else if app.org_edit_auth.as_deref() != Some(ws.root_path.as_path()) {
+                    // The picker opens when the authentication is back
+                    // (`BackendMessage::OrgEditAuth`); until then the bottom
+                    // line says so and every key still works. Asking again
+                    // (for another workspace, or after Esc) replaces the
+                    // request: the answer to an older number is dropped.
+                    app.org_edit_auth = Some(ws.root_path.clone());
+                    app.org_edit_request += 1;
+                    crate::tui::backend::spawn_org_edit_auth(
+                        ws,
+                        app.org_edit_request,
+                        backend_tx.clone(),
+                    );
+                }
+            }
+        }
         KeyCode::Char('f') if app.workspace_index < num_ws => {
             // Open workspace folder
             if let Some(ws) = app.workspaces.get(app.workspace_index) {
@@ -133,6 +164,36 @@ pub async fn handle_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSend
         }
         _ => {}
     }
+}
+
+/// Whether selecting the workspace at `index` would switch away from one
+/// that is syncing.
+///
+/// A sync reports its progress, its history entry and its `last_synced`
+/// stamp to the active workspace, so the workspace it started on has to stay
+/// active until it is done.
+fn leaves_syncing_workspace(app: &App, index: usize) -> bool {
+    let Some(target) = app.workspaces.get(index) else {
+        return false;
+    };
+    app.sync_in_progress()
+        && app
+            .active_workspace
+            .as_ref()
+            .is_some_and(|active| active.root_path != target.root_path)
+}
+
+/// Whether a running sync is working on this workspace.
+///
+/// That sync holds the orgs it started with: it would finish on the old
+/// selection, and its discovery result would put a deselected org back on the
+/// dashboard and into the discovery cache after the edit had cleared both.
+fn is_being_synced(app: &App, ws: &WorkspaceConfig) -> bool {
+    app.sync_in_progress()
+        && app
+            .active_workspace
+            .as_ref()
+            .is_some_and(|active| active.root_path == ws.root_path)
 }
 
 #[cfg(all(not(test), target_os = "macos"))]
@@ -466,7 +527,15 @@ fn render_workspace_detail(app: &App, ws: &WorkspaceConfig, frame: &mut Frame, a
     }
 
     lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled("  Account", section_style)));
+    lines.push(section_line_with_hint(
+        area,
+        "Account",
+        "[e]",
+        "Edit organizations",
+        section_style,
+        dim,
+        key_style,
+    ));
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled(format!("    {:<14}", "Username"), dim),
@@ -721,10 +790,22 @@ fn render_bottom_actions(app: &App, frame: &mut Frame, area: Rect) {
         .fg(Color::Rgb(37, 99, 235))
         .add_modifier(Modifier::BOLD);
 
-    // Line 1: intentionally blank (action hints are shown inline in the right panel)
-    let actions = Paragraph::new(vec![Line::from("")]).centered();
+    // Line 1: blank (action hints are shown inline in the right panel) unless
+    // an action failed, e.g. [e] could not authenticate (any key clears it),
+    // or [e] is still authenticating.
+    let actions = match (&app.error_message, &app.org_edit_auth) {
+        (Some(message), _) => Paragraph::new(Line::from(Span::styled(
+            format!(" Error: {}", message),
+            Style::default().fg(Color::Red),
+        ))),
+        (None, Some(_)) => Paragraph::new(Line::from(Span::styled(
+            " Authenticating...",
+            Style::default().fg(Color::Yellow),
+        ))),
+        (None, None) => Paragraph::new(Line::from("")),
+    };
 
-    // Line 2: Navigation — left (quit, back) and right (arrows)
+    // Line 2: Navigation, left (quit, back) and right (arrows)
     let nav_cols =
         Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).split(rows[1]);
 

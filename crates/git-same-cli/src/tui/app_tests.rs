@@ -72,3 +72,48 @@ fn test_new_multiple_with_invalid_default_shows_selector() {
     assert_eq!(app.screen, Screen::Workspaces);
     assert!(app.active_workspace.is_none());
 }
+
+fn app_with_discovered_data() -> App {
+    let ws1 = WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/ws1"));
+    let ws2 = WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/ws2"));
+    let mut app = App::new(Config::default(), vec![ws1, ws2], false);
+    app.select_workspace(0);
+    let repo = OwnedRepo::new("acme", git_same_core::types::Repo::test("rocket", "acme"));
+    app.orgs = vec!["acme".to_string()];
+    app.repos_by_org
+        .insert("acme".to_string(), vec![repo.clone()]);
+    app.all_repos = vec![repo];
+    app.last_status_scan = Some(std::time::Instant::now());
+    app
+}
+
+#[test]
+fn reopening_the_active_workspace_keeps_its_discovered_data() {
+    let mut app = app_with_discovered_data();
+
+    app.select_workspace(0);
+
+    assert_eq!(app.all_repos.len(), 1);
+    assert_eq!(app.orgs, vec!["acme".to_string()]);
+    assert_eq!(app.repos_by_org.len(), 1);
+    assert!(
+        app.last_status_scan.is_none(),
+        "the dashboard still asks for a fresh status scan"
+    );
+}
+
+#[test]
+fn switching_workspaces_drops_the_discovered_data() {
+    let mut app = app_with_discovered_data();
+
+    app.select_workspace(1);
+
+    assert_eq!(
+        app.active_workspace.as_ref().map(|ws| ws.root_path.clone()),
+        Some(std::path::PathBuf::from("/tmp/ws2"))
+    );
+    assert!(app.all_repos.is_empty());
+    assert!(app.orgs.is_empty());
+    assert!(app.repos_by_org.is_empty());
+    assert!(app.last_status_scan.is_none());
+}

@@ -8,10 +8,11 @@ use super::app::{
 };
 use super::event::{AppEvent, BackendMessage};
 use super::screens;
-use crate::setup::state::{SetupOutcome, SetupStep};
+use crate::setup::state::{AuthStatus, SetupOutcome, SetupState, SetupStep};
 use git_same_core::cache::SyncHistoryManager;
-use git_same_core::config::WorkspaceManager;
+use git_same_core::config::{WorkspaceConfig, WorkspaceManager};
 use git_same_core::domain::RepoPathTemplate;
+use git_same_core::setup::SetupAuthResult;
 use git_same_core::types::SyncHistoryEntry;
 
 const MAX_THROUGHPUT_SAMPLES: usize = 240;
@@ -23,16 +24,7 @@ pub async fn handle_event(app: &mut App, event: AppEvent, backend_tx: &Unbounded
         AppEvent::Terminal(key) => handle_key(app, key, backend_tx).await,
         AppEvent::Backend(msg) => handle_backend_message(app, msg, backend_tx),
         AppEvent::Tick => {
-            let sync_in_progress = matches!(
-                &app.operation_state,
-                OperationState::Discovering {
-                    operation: Operation::Sync,
-                    ..
-                } | OperationState::Running {
-                    operation: Operation::Sync,
-                    ..
-                }
-            );
+            let sync_in_progress = app.sync_in_progress();
 
             // Keep operation animations active even when their UI is hidden.
             if sync_in_progress || app.status_loading {
@@ -81,6 +73,19 @@ pub async fn handle_event(app: &mut App, event: AppEvent, backend_tx: &Unbounded
                                 entries,
                             )));
                         });
+                    }
+                    // The auth step asked for its check: run it in the
+                    // background, so "Checking" is drawn and keys still work.
+                    if setup.step == SetupStep::Authenticate
+                        && setup.auth_status == AuthStatus::Checking
+                        && setup.auth_request_started != setup.auth_request
+                    {
+                        setup.auth_request_started = setup.auth_request;
+                        super::backend::spawn_setup_auth(
+                            setup.build_workspace_provider(),
+                            setup.auth_request,
+                            backend_tx.clone(),
+                        );
                     }
                     if setup.step == SetupStep::SelectOrgs
                         && setup.org_loading
@@ -143,6 +148,17 @@ pub async fn handle_event(app: &mut App, event: AppEvent, backend_tx: &Unbounded
 }
 
 async fn handle_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSender<AppEvent>) {
+    dispatch_key(app, key, backend_tx).await;
+
+    // An org edit that is still authenticating belongs to the Workspaces
+    // screen: Esc or leaving the screen drops it, so its answer cannot open
+    // the picker somewhere unexpected.
+    if key.code == KeyCode::Esc || app.screen != Screen::Workspaces {
+        app.org_edit_auth = None;
+    }
+}
+
+async fn dispatch_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSender<AppEvent>) {
     // Clear error message on any keypress
     app.error_message = None;
 
@@ -222,19 +238,14 @@ async fn handle_setup_wizard_key(app: &mut App, key: KeyEvent) {
     crate::setup::handler::handle_key(setup, key).await;
 
     if setup.should_quit {
-        if matches!(setup.outcome, Some(SetupOutcome::Completed)) {
+        let completed = matches!(setup.outcome, Some(SetupOutcome::Completed));
+        let edited_root = setup.edit_workspace.as_ref().map(|ws| ws.root_path.clone());
+        if let (true, Some(root)) = (completed, edited_root) {
+            finish_org_edit(app, &root);
+        } else if matches!(setup.outcome, Some(SetupOutcome::Completed)) {
             // Reload workspaces and go to dashboard
             match WorkspaceManager::list() {
-                Ok(workspaces) => {
-                    app.workspaces = workspaces;
-                    if let Some(ws) = app.workspaces.first().cloned() {
-                        app.base_path = Some(ws.expanded_base_path());
-                        app.sync_history = SyncHistoryManager::for_workspace(&ws.root_path)
-                            .and_then(|m| m.load())
-                            .unwrap_or_default();
-                        app.active_workspace = Some(ws);
-                    }
-                }
+                Ok(workspaces) => adopt_created_workspaces(app, workspaces),
                 Err(e) => {
                     app.error_message = Some(format!("Failed to load workspaces: {}", e));
                     app.workspaces.clear();
@@ -247,7 +258,7 @@ async fn handle_setup_wizard_key(app: &mut App, key: KeyEvent) {
             app.screen = Screen::Dashboard;
             app.screen_stack.clear();
         } else {
-            // Cancelled — return to previous screen when available, else quit.
+            // Cancelled: return to previous screen when available, else quit.
             app.setup_state = None;
             if app.screen_stack.is_empty() {
                 app.should_quit = true;
@@ -255,6 +266,143 @@ async fn handle_setup_wizard_key(app: &mut App, key: KeyEvent) {
                 app.go_back();
             }
         }
+    }
+}
+
+/// Open the org picker once the authentication started by `[e]` is back.
+///
+/// The answer is dropped when that edit is no longer wanted: the request was
+/// cancelled (Esc, or the user left the Workspaces screen) or replaced.
+fn finish_org_edit_auth(
+    app: &mut App,
+    request: u64,
+    root: &std::path::Path,
+    result: Result<SetupAuthResult, String>,
+) {
+    if request != app.org_edit_request || app.org_edit_auth.as_deref() != Some(root) {
+        return;
+    }
+    app.org_edit_auth = None;
+    if app.screen != Screen::Workspaces {
+        return;
+    }
+    let auth = match result {
+        Ok(auth) => auth,
+        Err(e) => {
+            app.error_message = Some(format!("Cannot edit organizations: {}", e));
+            return;
+        }
+    };
+    let Some(ws) = app.workspaces.iter().find(|ws| ws.root_path == root) else {
+        return;
+    };
+    app.setup_state = Some(SetupState::for_org_edit(
+        ws.clone(),
+        auth.token,
+        auth.username,
+    ));
+    app.navigate_to(Screen::WorkspaceSetup);
+}
+
+/// Take over the workspaces reloaded after the wizard created one.
+///
+/// The first workspace becomes the active one, except while a sync runs:
+/// that sync reports to the active workspace, so the one it started on stays.
+fn adopt_created_workspaces(app: &mut App, workspaces: Vec<WorkspaceConfig>) {
+    app.workspaces = workspaces;
+    if app.sync_in_progress() && app.active_workspace.is_some() {
+        return;
+    }
+    if let Some(ws) = app.workspaces.first().cloned() {
+        let switched = app
+            .active_workspace
+            .as_ref()
+            .is_none_or(|active| active.root_path != ws.root_path);
+        app.base_path = Some(ws.expanded_base_path());
+        app.sync_history = SyncHistoryManager::for_workspace(&ws.root_path)
+            .and_then(|m| m.load())
+            .unwrap_or_default();
+        app.active_workspace = Some(ws);
+        if switched {
+            // What is discovered and scanned belongs to the workspace that
+            // was active until now.
+            app.reset_discovered_data();
+        }
+    }
+}
+
+/// Take over a workspace as the `last_synced` stamp left it on disk.
+///
+/// The copies held here are as old as this session, and what was saved
+/// includes an edit another process made while the sync ran. When that edit
+/// changed what a sync discovers (an org was removed, say), the repos this
+/// sync found belong to the old selection and are dropped, as after an org
+/// edit made here.
+fn adopt_stamped_workspace(app: &mut App, root: &std::path::Path, saved: WorkspaceConfig) {
+    if let Some(entry) = app.workspaces.iter_mut().find(|w| w.root_path == root) {
+        *entry = saved.clone();
+    }
+    let Some(active) = app
+        .active_workspace
+        .as_mut()
+        .filter(|active| active.root_path == root)
+    else {
+        return;
+    };
+    let rediscover = !discovers_the_same(active, &saved);
+    *active = saved;
+    if rediscover {
+        app.reset_discovered_data();
+    }
+}
+
+/// Whether two copies of a workspace config make a sync discover the same
+/// repos: the same orgs, repo lists and filters.
+fn discovers_the_same(a: &WorkspaceConfig, b: &WorkspaceConfig) -> bool {
+    a.orgs == b.orgs
+        && a.include_repos == b.include_repos
+        && a.exclude_repos == b.exclude_repos
+        && a.filters.include_archived == b.filters.include_archived
+        && a.filters.include_forks == b.filters.include_forks
+        && a.filters.orgs == b.filters.orgs
+        && a.filters.exclude_repos == b.filters.exclude_repos
+}
+
+/// Reload workspaces after an org edit and return to the Workspaces screen.
+fn finish_org_edit(app: &mut App, root: &std::path::Path) {
+    match WorkspaceManager::list() {
+        Ok(workspaces) => apply_org_edit(app, workspaces, root),
+        Err(e) => {
+            app.error_message = Some(format!("Failed to load workspaces: {}", e));
+        }
+    }
+    app.setup_state = None;
+    app.go_back();
+}
+
+/// Take over the workspaces reloaded after an org edit.
+///
+/// When the edited workspace is the active one and its orgs changed, what was
+/// discovered and scanned under the old orgs is dropped, as on a workspace
+/// switch. Otherwise the dashboard would keep counting a deselected org until
+/// the next sync.
+fn apply_org_edit(app: &mut App, workspaces: Vec<WorkspaceConfig>, root: &std::path::Path) {
+    let edited = workspaces.iter().find(|ws| ws.root_path == root).cloned();
+    app.workspaces = workspaces;
+    let Some(edited) = edited else {
+        return;
+    };
+    let Some(active) = app
+        .active_workspace
+        .as_ref()
+        .filter(|active| active.root_path == root)
+    else {
+        return;
+    };
+    let orgs_changed = active.orgs != edited.orgs;
+    app.active_workspace = Some(edited);
+    if orgs_changed {
+        app.reset_discovered_data();
     }
 }
 
@@ -329,13 +477,26 @@ fn handle_backend_message(
             if let Some(setup) = app.setup_state.as_mut() {
                 setup.org_discovery_in_progress = false;
                 if setup.step == SetupStep::SelectOrgs {
-                    setup.orgs = orgs;
-                    setup.org_index = 0;
-                    setup.org_loading = false;
-                    setup.org_error = None;
+                    setup.apply_discovered_orgs(orgs);
                 }
             }
         }
+        BackendMessage::SetupAuthFinished { request, result } => {
+            if let Some(setup) = app.setup_state.as_mut() {
+                crate::setup::handler::apply_auth_result(setup, request, result);
+            }
+        }
+        BackendMessage::LastSyncedStamped { root, result } => match result {
+            Ok(saved) => adopt_stamped_workspace(app, &root, *saved),
+            Err(e) => {
+                app.error_message = Some(format!("Could not record the last sync: {}", e));
+            }
+        },
+        BackendMessage::OrgEditAuth {
+            request,
+            root,
+            result,
+        } => finish_org_edit_auth(app, request, &root, result),
         BackendMessage::SetupOrgsError(msg) => {
             if let Some(setup) = app.setup_state.as_mut() {
                 setup.org_discovery_in_progress = false;
@@ -522,8 +683,10 @@ fn handle_backend_message(
             if op == Operation::Sync {
                 let now = chrono::Utc::now().to_rfc3339();
                 if let Some(ref mut ws) = app.active_workspace {
+                    // Shown at once. The write to disk waits for the config
+                    // lock, so it runs in the background and answers with
+                    // `BackendMessage::LastSyncedStamped`.
                     ws.last_synced = Some(now.clone());
-                    let _ = WorkspaceManager::save(ws);
                     if let Some(entry) = app
                         .workspaces
                         .iter_mut()
@@ -531,6 +694,11 @@ fn handle_backend_message(
                     {
                         entry.last_synced = Some(now.clone());
                     }
+                    super::backend::spawn_last_synced_stamp(
+                        ws.root_path.clone(),
+                        now.clone(),
+                        backend_tx.clone(),
+                    );
                 }
 
                 // Save to sync history

@@ -1,4 +1,5 @@
 use super::*;
+use crate::tui::app::OperationState;
 use crate::tui::event::{AppEvent, BackendMessage};
 use git_same_core::config::{Config, WorkspaceConfig};
 use git_same_core::git::{FetchResult, PullResult};

@@ -1,7 +1,7 @@
-//! Scan command — find unregistered .git-same/ workspace folders.
+//! Scan command: find unregistered .git-same/ workspace folders.
 
 use crate::cli::ScanArgs;
-use git_same_core::config::{Config, WorkspaceStore};
+use git_same_core::config::{with_config_lock, Config, WorkspaceStore};
 use git_same_core::errors::{AppError, Result};
 use git_same_core::output::Output;
 use std::collections::HashSet;
@@ -67,7 +67,15 @@ pub fn run(args: &ScanArgs, config_path: Option<&Path>, output: &Output) -> Resu
                     Ok(ws) => {
                         let save_result = match config_path {
                             Some(path) => WorkspaceStore::save_with_registry_config_path(&ws, path),
-                            None => WorkspaceStore::save(&ws),
+                            // The default config is shared with the app and the
+                            // monitor commands; an explicit one is the caller's own.
+                            // Loaded again inside the lock: the copy from above
+                            // can be older than a sync stamp or an edit that was
+                            // saved while this command waited for the lock.
+                            None => with_config_lock(|| {
+                                let current = WorkspaceStore::load(ws_root)?;
+                                WorkspaceStore::save(&current)
+                            }),
                         };
                         match save_result {
                             Ok(()) => {

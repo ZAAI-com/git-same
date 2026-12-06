@@ -4,7 +4,10 @@ use super::state::{
     tilde_collapse, AuthStatus, PathBrowseEntry, SetupOutcome, SetupState, SetupStep,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use git_same_core::setup::{authenticate_provider, discover_org_entries, save_workspace};
+use git_same_core::setup::{
+    authenticate_provider, discover_org_entries, save_workspace, save_workspace_orgs,
+    SetupAuthResult,
+};
 
 /// Handle a key event in the setup wizard.
 ///
@@ -92,8 +95,7 @@ async fn handle_step_forward(state: &mut SetupState) {
         }
         SetupStep::Authenticate => match state.auth_status.clone() {
             AuthStatus::Pending | AuthStatus::Failed(_) => {
-                state.auth_status = AuthStatus::Checking;
-                do_authenticate(state).await;
+                state.request_auth_check();
             }
             AuthStatus::Success => {
                 state.next_step();
@@ -108,7 +110,7 @@ async fn handle_step_forward(state: &mut SetupState) {
                 state.org_discovery_in_progress = false;
                 state.org_error = None;
             } else {
-                state.next_step();
+                advance_from_orgs(state);
             }
         }
         SetupStep::SelectPath => {
@@ -168,12 +170,19 @@ fn handle_provider(state: &mut SetupState, key: KeyEvent) {
 
 async fn handle_auth(state: &mut SetupState, key: KeyEvent) {
     match key.code {
+        // The synthetic key of the `gisa setup` loop: run the check that
+        // Enter asked for, now that "Checking" is on screen. The TUI runs it
+        // in the background and never sends this key.
+        KeyCode::Null if state.auth_status == AuthStatus::Checking => {
+            do_authenticate(state).await;
+        }
         KeyCode::Enter => {
             match &state.auth_status {
                 AuthStatus::Pending | AuthStatus::Failed(_) => {
-                    // Attempt authentication
-                    state.auth_status = AuthStatus::Checking;
-                    do_authenticate(state).await;
+                    // Ask for the check. It can take as long as four `gh`
+                    // calls with a 10 s cap each, so the host runs it after
+                    // drawing this state, not inside the key handler.
+                    state.request_auth_check();
                 }
                 AuthStatus::Success => {
                     state.next_step();
@@ -189,8 +198,29 @@ async fn handle_auth(state: &mut SetupState, key: KeyEvent) {
 }
 
 async fn do_authenticate(state: &mut SetupState) {
+    let request = state.auth_request;
     let ws_provider = state.build_workspace_provider();
-    match authenticate_provider(ws_provider).await {
+    let result = authenticate_provider(ws_provider).await;
+    apply_auth_result(state, request, result);
+}
+
+/// Take over the result of the check that request number `request` asked for.
+///
+/// A result that arrives after the user moved on is dropped: another step, or
+/// a newer request, which the user may have made for another provider after
+/// walking away from this one.
+pub(crate) fn apply_auth_result(
+    state: &mut SetupState,
+    request: u64,
+    result: std::result::Result<SetupAuthResult, String>,
+) {
+    if request != state.auth_request
+        || state.step != SetupStep::Authenticate
+        || state.auth_status != AuthStatus::Checking
+    {
+        return;
+    }
+    match result {
         Ok(auth) => {
             state.username = auth.username;
             state.auth_token = Some(auth.token);
@@ -587,13 +617,28 @@ async fn handle_orgs(state: &mut SetupState, key: KeyEvent) {
                 state.org_discovery_in_progress = false;
                 state.org_error = None;
             } else {
-                state.next_step();
+                advance_from_orgs(state);
             }
         }
         KeyCode::Esc => {
             state.prev_step();
         }
         _ => {}
+    }
+}
+
+/// Leave the org step: save and finish when editing a workspace, else continue.
+fn advance_from_orgs(state: &mut SetupState) {
+    if !state.is_org_edit() {
+        state.next_step();
+        return;
+    }
+    match save_workspace_orgs(state) {
+        Ok(()) => {
+            state.outcome = Some(SetupOutcome::Completed);
+            state.should_quit = true;
+        }
+        Err(e) => state.error_message = Some(e.to_string()),
     }
 }
 
@@ -608,9 +653,7 @@ async fn do_discover_orgs(state: &mut SetupState) {
     let ws_provider = state.build_workspace_provider();
     match discover_org_entries(ws_provider, token.clone()).await {
         Ok(org_entries) => {
-            state.orgs = org_entries;
-            state.org_index = 0;
-            state.org_loading = false;
+            state.apply_discovered_orgs(org_entries);
             state.org_discovery_in_progress = false;
         }
         Err(e) => {

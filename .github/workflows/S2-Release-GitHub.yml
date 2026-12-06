@@ -187,11 +187,6 @@ jobs:
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          # Transitive advisories with no patched release, all pulled in by the
-          # Tauri app crate's Linux backend (gtk-rs 0.18 + glib), its proc-macro
-          # tooling, and the unic-* unicode crates. Real vulnerabilities are not
-          # ignored: quinn-proto and anyhow were fixed by bumping Cargo.lock.
-          ignore: RUSTSEC-2024-0370,RUSTSEC-2024-0411,RUSTSEC-2024-0412,RUSTSEC-2024-0413,RUSTSEC-2024-0414,RUSTSEC-2024-0415,RUSTSEC-2024-0416,RUSTSEC-2024-0417,RUSTSEC-2024-0418,RUSTSEC-2024-0419,RUSTSEC-2024-0420,RUSTSEC-2024-0429,RUSTSEC-2025-0075,RUSTSEC-2025-0080,RUSTSEC-2025-0081,RUSTSEC-2025-0098,RUSTSEC-2025-0100
 
   workflow-secret-safety:
     name: Workflow Secret Safety
@@ -446,9 +441,11 @@ jobs:
           node-version: 24
 
       - name: Enable pnpm
+        # Same as S1: activate the pin from crates/git-same-app/ui/package.json.
         run: |
           corepack enable pnpm
-          corepack prepare pnpm@11.0.9 --activate
+          PINNED_PNPM="$(node -p "require('./crates/git-same-app/ui/package.json').packageManager.split('+')[0]")"
+          corepack prepare "$PINNED_PNPM" --activate
 
       - name: Verify entitlements parity
         run: bash toolkit/packaging/macos/check-entitlements-parity.sh
@@ -520,7 +517,7 @@ jobs:
           find artifacts -type f -exec cp {} release-assets/ \;
 
       - name: Create/update release
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           files: release-assets/*
         env:

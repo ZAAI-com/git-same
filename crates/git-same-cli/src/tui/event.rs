@@ -6,7 +6,10 @@ use tokio::sync::mpsc;
 use tracing::warn;
 
 use crate::setup::state::OrgEntry;
+use git_same_core::config::WorkspaceConfig;
+use git_same_core::setup::SetupAuthResult;
 use git_same_core::types::{OpSummary, OwnedRepo, RepoEntry};
+use std::path::PathBuf;
 
 use super::app::{CheckEntry, Operation};
 
@@ -40,6 +43,27 @@ pub enum BackendMessage {
     SetupOrgsDiscovered(Vec<OrgEntry>),
     /// Setup wizard org discovery failed.
     SetupOrgsError(String),
+    /// The setup wizard's authentication check for request number `request`
+    /// is back (see `SetupState::auth_request`).
+    SetupAuthFinished {
+        request: u64,
+        result: Result<SetupAuthResult, String>,
+    },
+    /// The `last_synced` stamp of a finished sync was written, or failed.
+    /// `Ok` carries the workspace as it is on disk now (boxed: it is far
+    /// larger than any other message).
+    LastSyncedStamped {
+        root: PathBuf,
+        result: Result<Box<WorkspaceConfig>, String>,
+    },
+    /// The authentication started by `[e]` (edit organizations) finished for
+    /// the workspace at `root`.
+    OrgEditAuth {
+        /// `App::org_edit_request` at the time `[e]` was pressed.
+        request: u64,
+        root: PathBuf,
+        result: Result<SetupAuthResult, String>,
+    },
     /// Operation phase started with total and per-phase breakdown.
     OperationStarted {
         operation: Operation,

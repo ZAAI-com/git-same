@@ -20,7 +20,7 @@ pub(crate) use git_same_core::setup::{
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
-use state::{SetupOutcome, SetupState, SetupStep};
+use state::{AuthStatus, SetupOutcome, SetupState, SetupStep};
 use std::io;
 use std::time::Duration;
 
@@ -93,6 +93,20 @@ async fn run_wizard(
         if maybe_start_requirements_checks(state) {
             terminal.draw(|frame| ui::render(state, frame))?;
             run_requirements_checks(state).await;
+            continue;
+        }
+
+        // The auth step asked for its check: "Checking" is drawn above, now
+        // run it. Same synthetic key as the org discovery below.
+        if state.step == SetupStep::Authenticate && state.auth_status == AuthStatus::Checking {
+            handler::handle_key(
+                state,
+                crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Null,
+                    crossterm::event::KeyModifiers::NONE,
+                ),
+            )
+            .await;
             continue;
         }
 

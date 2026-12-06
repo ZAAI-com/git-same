@@ -223,7 +223,7 @@ fn find_git_repos_stops_descending_inside_a_repo() {
     let tmp = TempDir::new().unwrap();
     make_repo(&tmp.path().join("outer"));
     // A nested ".git" inside an already-detected repo should NOT produce a
-    // second hit — we stop descending as soon as we see a repo root.
+    // second hit: we stop descending as soon as we see a repo root.
     make_repo(&tmp.path().join("outer/sub"));
 
     let found = find_git_repos(&[tmp.path().to_path_buf()], 5, &HashSet::new());
@@ -233,6 +233,37 @@ fn find_git_repos_stops_descending_inside_a_repo() {
         .filter(|p| p.ends_with("outer") || p.ends_with("sub"))
         .count();
     assert_eq!(outer_hits, 1);
+}
+
+#[test]
+fn find_git_repos_until_ends_the_walk_once_asked_to_stop() {
+    let tmp = TempDir::new().unwrap();
+    for name in ["a", "b", "c", "d"] {
+        make_repo(&tmp.path().join(name));
+    }
+    let roots = [tmp.path().to_path_buf()];
+    let exclude = HashSet::new();
+
+    // Never asked to stop: the full result, same as `find_git_repos`.
+    // `read_dir` promises no order, so the two walks are compared sorted.
+    let mut all = find_git_repos_until(&roots, 5, &exclude, &|| false);
+    assert_eq!(all.len(), 4);
+    let mut plain = find_git_repos(&roots, 5, &exclude);
+    all.sort();
+    plain.sort();
+    assert_eq!(all, plain);
+
+    // Asked before every folder: the root, the first repo, then "stop".
+    let asked = std::cell::Cell::new(0);
+    let found = find_git_repos_until(&roots, 5, &exclude, &|| {
+        asked.set(asked.get() + 1);
+        asked.get() > 2
+    });
+    assert_eq!(found.len(), 1, "only the repo seen before the stop");
+    assert_eq!(asked.get(), 3, "the remaining folders are not looked at");
+
+    // Asked to stop from the start: nothing is read at all.
+    assert!(find_git_repos_until(&roots, 5, &exclude, &|| true).is_empty());
 }
 
 #[test]

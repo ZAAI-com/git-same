@@ -6,8 +6,11 @@
 pub mod state;
 
 use crate::auth::{get_auth_for_provider, gh_cli};
+use crate::cache::invalidate_workspace_cache;
 use crate::checks::CheckResult;
-use crate::config::{Config, WorkspaceConfig, WorkspaceManager, WorkspaceProvider};
+use crate::config::{
+    with_config_lock, Config, WorkspaceConfig, WorkspaceManager, WorkspaceProvider, WorkspaceStore,
+};
 use crate::errors::{AppError, Result};
 use crate::provider::create_provider;
 pub use state::{
@@ -100,6 +103,104 @@ pub async fn discover_org_entries(
     }
 }
 
+/// Returns the edited workspace with its orgs replaced by the current selection.
+///
+/// Every other field round-trips unchanged, so `last_synced`, filters, and
+/// provider settings survive the edit.
+///
+/// An empty org list means "every org", including ones joined later. It
+/// stays empty while nothing is deselected, so saving without changes never
+/// freezes it into today's list.
+pub fn workspace_with_selected_orgs(state: &SetupState) -> Result<WorkspaceConfig> {
+    let Some(ws) = &state.edit_workspace else {
+        return Err(AppError::config("No workspace is being edited"));
+    };
+    if ws.orgs.is_empty() && state.orgs.iter().all(|org| org.selected) {
+        return Ok(ws.clone());
+    }
+    let orgs = state.selected_orgs();
+    if orgs.is_empty() {
+        return Err(AppError::config("Select at least one organization"));
+    }
+    let mut ws = ws.clone();
+    ws.orgs = orgs;
+    Ok(ws)
+}
+
+/// Persists the org selection of the workspace being edited.
+///
+/// Only the orgs are written, and onto the workspace as it is on disk now,
+/// not onto the snapshot taken when the picker opened: a sync that finished
+/// meanwhile has stamped `last_synced`, and the app may have changed filters.
+/// A selection left as it was (in any order) writes nothing at all.
+///
+/// A changed selection also drops the workspace's discovery cache: it only
+/// holds repos found under the old orgs, so a sync that reused it would never
+/// clone a newly added org.
+pub fn save_workspace_orgs(state: &SetupState) -> Result<()> {
+    // Decided before the lock: an unchanged selection needs no writer.
+    let Some(selected) = changed_org_selection(state)? else {
+        return Ok(());
+    };
+    let global_config_path = Config::default_path()?;
+    with_config_lock(|| write_org_selection(&selected, &global_config_path))
+}
+
+/// [`save_workspace_orgs`] against a specific global config file, without
+/// the config lock.
+#[cfg(test)]
+fn save_workspace_orgs_at(state: &SetupState, global_config_path: &std::path::Path) -> Result<()> {
+    match changed_org_selection(state)? {
+        Some(selected) => write_org_selection(&selected, global_config_path),
+        None => Ok(()),
+    }
+}
+
+/// The edited workspace with its new orgs, or `None` when the selection is
+/// the one the picker opened with.
+fn changed_org_selection(state: &SetupState) -> Result<Option<WorkspaceConfig>> {
+    let selected = workspace_with_selected_orgs(state)?;
+    let unchanged = state
+        .edit_workspace
+        .as_ref()
+        .is_some_and(|opened| same_orgs(&opened.orgs, &selected.orgs));
+    Ok((!unchanged).then_some(selected))
+}
+
+/// Writes the orgs of `selected` onto the workspace as it is on disk now.
+fn write_org_selection(
+    selected: &WorkspaceConfig,
+    global_config_path: &std::path::Path,
+) -> Result<()> {
+    let mut orgs_changed = true;
+    if WorkspaceStore::load(&selected.root_path).is_ok() {
+        // A write that fails here is the error: saving the snapshot instead
+        // would undo what changed on disk since the picker opened.
+        WorkspaceStore::update(&selected.root_path, |current| {
+            orgs_changed = !same_orgs(&current.orgs, &selected.orgs);
+            current.orgs = selected.orgs.clone();
+        })?;
+    } else {
+        // A workspace that no longer loads is written from the snapshot.
+        WorkspaceStore::save_with_registry_config_path(selected, global_config_path)?;
+    }
+    if orgs_changed {
+        invalidate_workspace_cache(&selected.root_path);
+    }
+    Ok(())
+}
+
+/// Whether two org lists name the same orgs, in any order.
+///
+/// The picker lists orgs sorted by name, while a hand-edited config can hold
+/// them in any order, so comparing the lists as written would take a
+/// reordering for a change.
+fn same_orgs(left: &[String], right: &[String]) -> bool {
+    let left: std::collections::BTreeSet<&String> = left.iter().collect();
+    let right: std::collections::BTreeSet<&String> = right.iter().collect();
+    left == right
+}
+
 /// Persists the workspace represented by setup state.
 pub fn save_workspace(state: &SetupState) -> Result<()> {
     let expanded = shellexpand::tilde(&state.base_path);
@@ -118,11 +219,11 @@ pub fn save_workspace(state: &SetupState) -> Result<()> {
     ws.username = state.username.clone().unwrap_or_default();
     ws.orgs = state.selected_orgs();
 
-    WorkspaceManager::save(&ws)?;
+    with_config_lock(|| WorkspaceManager::save(&ws))?;
 
     // Paint the Git-Same workspace folder icon onto the root so Finder marks
     // it the way Synology Drive marks its synced folders. Failure is logged
-    // but non-fatal — the workspace is already persisted at this point and
+    // but non-fatal: the workspace is already persisted at this point and
     // we don't want a Cocoa-level glitch to abort setup. Opt-out via
     // `[ui] custom_folder_icon = false` in the global config.
     let ui = Config::load().map(|c| c.ui).unwrap_or_default();

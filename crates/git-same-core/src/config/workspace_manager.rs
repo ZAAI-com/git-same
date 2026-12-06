@@ -26,6 +26,21 @@ impl WorkspaceManager {
         WorkspaceStore::save(workspace)
     }
 
+    /// Record a finished sync on the workspace as it is on disk now.
+    ///
+    /// A sync holds the config it started with, which can be minutes old.
+    /// Only `last_synced` is written, under the config lock, so an org or
+    /// filter edit made while the sync ran survives. Returns what was saved.
+    pub fn stamp_last_synced(root: &Path, at: &str) -> Result<WorkspaceConfig, AppError> {
+        // Checked before the lock: a workspace that is gone needs no writer.
+        WorkspaceStore::load(root)?;
+        super::with_config_lock(|| {
+            WorkspaceStore::update(root, |workspace| {
+                workspace.last_synced = Some(at.to_string());
+            })
+        })
+    }
+
     /// Delete a workspace by root path.
     pub fn delete(root: &Path) -> Result<(), AppError> {
         WorkspaceStore::delete(root)

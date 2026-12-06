@@ -1,9 +1,9 @@
-//! Workspace persistence — stores workspace config inside the sync folder.
+//! Workspace persistence: stores workspace config inside the sync folder.
 //!
 //! Each workspace has a `.git-same/` directory inside its root that contains:
-//! - `config.toml`       — workspace configuration
-//! - `cache.json`        — discovery cache
-//! - `sync-history.json` — sync history
+//! - `config.toml`: workspace configuration
+//! - `cache.json`: discovery cache
+//! - `sync-history.json`: sync history
 
 use super::parser::Config;
 use super::workspace::{tilde_collapse_path, WorkspaceConfig};
@@ -102,14 +102,7 @@ impl WorkspaceStore {
             None
         };
 
-        let content = workspace.to_toml()?;
-        std::fs::write(&config_path, content).map_err(|e| {
-            AppError::config(format!(
-                "Failed to write workspace config at '{}': {}",
-                config_path.display(),
-                e
-            ))
-        })?;
+        write_config(&config_path, workspace)?;
 
         // Register in global config
         let tilde_path = tilde_collapse_path(&workspace.root_path);
@@ -124,6 +117,33 @@ impl WorkspaceStore {
         }
 
         Ok(())
+    }
+
+    /// Change a workspace config on disk and return what was saved.
+    ///
+    /// Loads `<root>/.git-same/config.toml` as it is now, applies `change`,
+    /// and writes the result back. A caller holding a copy it loaded earlier
+    /// (a sync stamping `last_synced` minutes after it started) must use this
+    /// and not [`WorkspaceStore::save`]: saving the old copy would undo
+    /// whatever another process changed in the meantime.
+    ///
+    /// The workspace is already registered, so the global config is not
+    /// touched.
+    pub fn update(
+        root: &Path,
+        change: impl FnOnce(&mut WorkspaceConfig),
+    ) -> Result<WorkspaceConfig, AppError> {
+        let config_path = Self::config_path(&expand_path(root));
+        if !config_path.exists() {
+            return Err(AppError::config(format!(
+                "No workspace config found at '{}'",
+                config_path.display()
+            )));
+        }
+        let mut workspace = Self::load_from_path(&config_path)?;
+        change(&mut workspace);
+        write_config(&config_path, &workspace)?;
+        Ok(workspace)
     }
 
     /// List all registered workspace configs.
@@ -216,6 +236,19 @@ impl WorkspaceStore {
     }
 }
 
+/// Replaces a workspace config file in one step, so a reader (the monitor
+/// loads these on every scan) never sees a half-written file.
+fn write_config(config_path: &Path, workspace: &WorkspaceConfig) -> Result<(), AppError> {
+    let content = workspace.to_toml()?;
+    crate::fsutil::atomic_write(config_path, content.as_bytes(), None).map_err(|e| {
+        AppError::config(format!(
+            "Failed to write workspace config at '{}': {}",
+            config_path.display(),
+            e
+        ))
+    })
+}
+
 fn rollback_workspace_write(
     config_path: &Path,
     previous_config_content: Option<&str>,
@@ -224,7 +257,7 @@ fn rollback_workspace_write(
 ) {
     match previous_config_content {
         Some(previous) => {
-            if let Err(e) = std::fs::write(config_path, previous) {
+            if let Err(e) = crate::fsutil::atomic_write(config_path, previous.as_bytes(), None) {
                 tracing::warn!(
                     path = %config_path.display(),
                     error = %e,

@@ -1,23 +1,24 @@
-//! Backend integration — bridges TUI with existing async command handlers.
+//! Backend integration: bridges TUI with existing async command handlers.
 //!
 //! Provides channel-based progress adapters and spawn functions for operations.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
 
-use git_same_core::config::{Config, WorkspaceConfig, WorkspaceProvider};
+use git_same_core::config::{Config, WorkspaceConfig, WorkspaceManager, WorkspaceProvider};
 use git_same_core::git::{FetchResult, GitOperations, PullResult, ShellGit};
 use git_same_core::operations::clone::CloneProgress;
 use git_same_core::operations::sync::SyncProgress;
 use git_same_core::provider::DiscoveryProgress;
+use git_same_core::setup::SetupAuthResult;
 use git_same_core::types::{OpSummary, OwnedRepo};
 use git_same_core::workflows::status_scan::scan_workspace_status;
 use git_same_core::workflows::sync_workspace::{
     execute_prepared_sync, prepare_sync_workspace, SyncWorkspaceRequest,
 };
 
-use super::app::{App, Operation, OperationState};
+use super::app::{App, Operation};
 use super::event::{AppEvent, BackendMessage};
 
 // -- Progress adapters that send events to the TUI via channels --
@@ -214,18 +215,7 @@ impl SyncProgress for TuiSyncProgress {
 
 /// Start a background status refresh when it cannot conflict with another scan or sync.
 pub(crate) fn try_start_status_refresh(app: &mut App, tx: &UnboundedSender<AppEvent>) -> bool {
-    let sync_active = matches!(
-        &app.operation_state,
-        OperationState::Discovering {
-            operation: Operation::Sync,
-            ..
-        } | OperationState::Running {
-            operation: Operation::Sync,
-            ..
-        }
-    );
-
-    if app.active_workspace.is_none() || app.status_loading || sync_active {
+    if app.active_workspace.is_none() || app.status_loading || app.sync_in_progress() {
         return false;
     }
 
@@ -293,6 +283,70 @@ pub fn spawn_setup_org_discovery(
                 let _ = tx.send(AppEvent::Backend(BackendMessage::SetupOrgsError(err)));
             }
         }
+    });
+}
+
+/// Authenticate against a provider through `gh`.
+#[cfg(not(test))]
+async fn authenticate(provider: WorkspaceProvider) -> Result<SetupAuthResult, String> {
+    git_same_core::setup::authenticate_provider(provider).await
+}
+
+/// Tests must not shell out to `gh`: every provider authenticates as a fixed
+/// user, so the spawn, the message and its handling can still be exercised.
+#[cfg(test)]
+async fn authenticate(_provider: WorkspaceProvider) -> Result<SetupAuthResult, String> {
+    Ok(SetupAuthResult {
+        token: "test-token".to_string(),
+        username: Some("test-user".to_string()),
+    })
+}
+
+/// Spawn the setup wizard's authentication for request number `request`
+/// without blocking the TUI event loop.
+pub fn spawn_setup_auth(
+    ws_provider: WorkspaceProvider,
+    request: u64,
+    tx: UnboundedSender<AppEvent>,
+) {
+    tokio::spawn(async move {
+        let result = authenticate(ws_provider).await;
+        let _ = tx.send(AppEvent::Backend(BackendMessage::SetupAuthFinished {
+            request,
+            result,
+        }));
+    });
+}
+
+/// Record a finished sync in the workspace config without blocking the TUI
+/// event loop: the write waits for the config lock, which a monitor command
+/// can hold for seconds.
+pub fn spawn_last_synced_stamp(root: PathBuf, at: String, tx: UnboundedSender<AppEvent>) {
+    tokio::task::spawn_blocking(move || {
+        let result = WorkspaceManager::stamp_last_synced(&root, &at)
+            .map(Box::new)
+            .map_err(|e| e.to_string());
+        let _ = tx.send(AppEvent::Backend(BackendMessage::LastSyncedStamped {
+            root,
+            result,
+        }));
+    });
+}
+
+/// Spawn the authentication for org edit number `request` without blocking
+/// the TUI event loop.
+pub fn spawn_org_edit_auth(
+    workspace: WorkspaceConfig,
+    request: u64,
+    tx: UnboundedSender<AppEvent>,
+) {
+    tokio::spawn(async move {
+        let result = authenticate(workspace.provider).await;
+        let _ = tx.send(AppEvent::Backend(BackendMessage::OrgEditAuth {
+            request,
+            root: workspace.root_path,
+            result,
+        }));
     });
 }
 
