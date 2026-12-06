@@ -218,6 +218,87 @@ fn save_workspace_orgs_keeps_what_changed_on_disk_since_the_picker_opened() {
     assert!(!cache.exists(), "a changed selection drops the cache");
 }
 
+/// An org edit of `ws` in which the user ticks "new" next to "old".
+fn edit_adding_new_org(ws: WorkspaceConfig) -> SetupState {
+    let mut state = SetupState::for_org_edit(ws, "token".to_string(), None);
+    state.apply_discovered_orgs(vec![discovered("new"), discovered("old")]);
+    state.orgs[0].selected = true;
+    state
+}
+
+#[test]
+fn save_workspace_orgs_writes_the_snapshot_when_the_workspace_no_longer_loads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ws, global) = saved_workspace(tmp.path());
+    let root = ws.root_path.clone();
+    let state = edit_adding_new_org(ws);
+
+    // While the picker is open the workspace config is damaged and its
+    // registration is lost.
+    let config = WorkspaceManager::dot_dir(&root).join("config.toml");
+    std::fs::write(&config, "orgs = [").unwrap();
+    std::fs::write(&global, "").unwrap();
+    assert!(WorkspaceStore::load(&root).is_err());
+
+    save_workspace_orgs_at(&state, &global).unwrap();
+
+    let saved = WorkspaceStore::load(&root).unwrap();
+    assert_eq!(saved.orgs, vec!["new", "old"]);
+    assert_eq!(
+        Config::load_from(&global).unwrap().workspaces.len(),
+        1,
+        "the workspace is registered again"
+    );
+}
+
+/// Makes a folder read-only until dropped, so a temp dir can be removed.
+#[cfg(unix)]
+struct ReadOnlyDir(std::path::PathBuf);
+
+#[cfg(unix)]
+impl ReadOnlyDir {
+    fn new(dir: &std::path::Path) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        Self(dir.to_path_buf())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ReadOnlyDir {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn save_workspace_orgs_returns_a_failed_write_and_keeps_the_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ws, global) = saved_workspace(tmp.path());
+    let root = ws.root_path.clone();
+    let state = edit_adding_new_org(ws);
+
+    // The workspace still loads, but its folder cannot be written.
+    let dot_dir = WorkspaceManager::dot_dir(&root);
+    let config = dot_dir.join("config.toml");
+    let before = std::fs::read_to_string(&config).unwrap();
+    let _read_only = ReadOnlyDir::new(&dot_dir);
+    let probe = dot_dir.join("probe");
+    if std::fs::write(&probe, "").is_ok() {
+        // Root ignores the permission bits, so there is no write to fail.
+        let _ = std::fs::remove_file(&probe);
+        return;
+    }
+
+    let result = save_workspace_orgs_at(&state, &global);
+
+    assert!(result.is_err(), "the failed write is the result");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
+    assert_eq!(WorkspaceStore::load(&root).unwrap().orgs, vec!["old"]);
+}
+
 #[test]
 fn save_workspace_orgs_writes_nothing_when_the_selection_is_unchanged() {
     let tmp = tempfile::tempdir().unwrap();
