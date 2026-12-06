@@ -12,7 +12,7 @@ enum SocketClientError: Error {
 
 /// Client for communicating with the git-same monitor via Unix socket.
 ///
-/// Every request completes exactly once: with the monitor's answer line, with
+/// Every request completes exactly once: with the monitor's full answer, with
 /// an error, or with `SocketClientError.timedOut` after `timeout` seconds.
 /// The monitor answers REFRESH and REFRESH_ALL as soon as they are queued, so
 /// a request that runs out of time means a busy or stuck monitor.
@@ -29,7 +29,7 @@ class SocketClient {
         self.socketPath = socketPath
     }
 
-    /// Send a command to the monitor and receive its one-line response.
+    /// Send a command to the monitor and receive its full response.
     func send(
         _ command: String,
         timeout: TimeInterval = SocketClient.defaultTimeout,
@@ -101,23 +101,25 @@ private final class Request {
             if let error = error {
                 self.finish(.failure(error))
             } else {
-                self.receiveLine()
+                self.receiveAnswer()
             }
         })
     }
 
-    /// Reads until the monitor's newline-terminated answer, or until it hangs up.
-    private func receiveLine() {
+    /// Reads the whole answer: the monitor closes the connection after it, so
+    /// end of stream marks the end. Stopping at the first newline would cut a
+    /// multi-line answer short (STATUS is pretty-printed JSON).
+    private func receiveAnswer() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, error in
             if let data = data {
                 self.received.append(data)
             }
             if let error = error {
                 self.finish(.failure(error))
-            } else if isComplete || self.received.contains(UInt8(ascii: "\n")) {
+            } else if isComplete {
                 self.finish(.success(String(decoding: self.received, as: UTF8.self)))
             } else {
-                self.receiveLine()
+                self.receiveAnswer()
             }
         }
     }

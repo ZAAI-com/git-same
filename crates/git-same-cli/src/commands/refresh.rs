@@ -17,6 +17,9 @@ use std::time::Duration;
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Ask the running monitor to refresh its status cache.
+///
+/// The outcome line prints at the default level (like `sync`'s summary), so a
+/// plain `gisa refresh` confirms it worked; `-q` or `--json` hides it.
 pub async fn run(args: &RefreshArgs, _config: &Config, output: &Output) -> Result<()> {
     run_impl(args, output).await
 }
@@ -48,6 +51,7 @@ async fn run_with_timeout(
     use git_same_core::ipc::unix_socket::DaemonCommand;
     use git_same_core::ipc::{Reply, UnixSocketClient};
     use git_same_core::monitor::runtime_guard::{self, RuntimeMonitorState};
+    use git_same_core::output::format_success;
 
     let client = UnixSocketClient::new(ipc.socket_path());
 
@@ -58,7 +62,9 @@ async fn run_with_timeout(
 
     match client.request(&command.to_string(), timeout).await {
         Ok(Reply::Answered(answer)) if answer.trim() == "OK" => {
-            output.success("Monitor refresh requested; badges update when the scan completes");
+            output.summary(&format_success(
+                "Monitor refresh requested; badges update when the scan completes",
+            ));
             Ok(())
         }
         Ok(Reply::Answered(answer)) => {
@@ -75,7 +81,7 @@ async fn run_with_timeout(
         // An older monitor scans before it answers, and any monitor answers
         // late while a scan runs. The request stays on its socket either way.
         Ok(Reply::Pending) => {
-            output.plain(
+            output.summary(
                 "Refresh requested; the monitor is busy and will pick it up when the current scan completes.",
             );
             Ok(())
@@ -94,7 +100,7 @@ async fn run_with_timeout(
                         if !runtime_guard::scan_complete(ipc, identity)
                 ) =>
         {
-            output.plain("Monitor is starting; initial scan in progress. Status will be current when it completes.");
+            output.summary("Monitor is starting; initial scan in progress. Status will be current when it completes.");
             Ok(())
         }
         Err(e) => Err(AppError::config(format!(
