@@ -659,6 +659,8 @@ impl GitOperations for ShellGit {
         // one call; thousands of folders would not fit one command line.
         let specs: Vec<String> = dirs.iter().map(|d| format!(":(literal){d}")).collect();
         let started = Instant::now();
+        // Counting the listing is a second pass over it, only for the log.
+        let measured = tracing::enabled!(tracing::Level::DEBUG);
         let (mut listed, mut kept) = (0usize, 0usize);
         for batch in batch_by_bytes(&specs, PATHSPEC_BATCH_BYTES) {
             let mut args = vec![
@@ -672,15 +674,17 @@ impl GitOperations for ShellGit {
             args.extend(batch.iter().map(String::as_str));
             let inside = self.run_git_nul_separated(&args, repo_path)?;
             let inside_files = split_ignored_entries(&inside, skip_dirs).0;
-            listed += inside.split('\0').filter(|entry| !entry.is_empty()).count();
-            kept += inside_files.len();
+            if measured {
+                listed += inside.split('\0').filter(|entry| !entry.is_empty()).count();
+                kept += inside_files.len();
+            }
             files.extend(inside_files);
         }
         // `listed - kept` is what git walked for nothing: files in a
         // dependency folder nested inside a collapsed folder. Git cannot
         // prune those by name, so this is the number to watch before that
         // walk is worth replacing.
-        if !specs.is_empty() {
+        if measured && !specs.is_empty() {
             debug!(
                 repo = %repo_path.display(),
                 folders = specs.len(),
