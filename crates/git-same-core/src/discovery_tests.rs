@@ -245,9 +245,13 @@ fn find_git_repos_until_ends_the_walk_once_asked_to_stop() {
     let exclude = HashSet::new();
 
     // Never asked to stop: the full result, same as `find_git_repos`.
-    let all = find_git_repos_until(&roots, 5, &exclude, &|| false);
+    // `read_dir` promises no order, so the two walks are compared sorted.
+    let mut all = find_git_repos_until(&roots, 5, &exclude, &|| false);
     assert_eq!(all.len(), 4);
-    assert_eq!(all, find_git_repos(&roots, 5, &exclude));
+    let mut plain = find_git_repos(&roots, 5, &exclude);
+    all.sort();
+    plain.sort();
+    assert_eq!(all, plain);
 
     // Asked before every folder: the root, the first repo, then "stop".
     let asked = std::cell::Cell::new(0);

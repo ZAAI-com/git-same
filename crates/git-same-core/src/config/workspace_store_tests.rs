@@ -368,6 +368,8 @@ fn saved_workspace(dir: &Path, orgs: &[&str]) -> WorkspaceConfig {
 
 #[test]
 fn update_changes_the_workspace_as_it_is_on_disk_now() {
+    // Saving collapses the root against HOME, which `with_temp_home` swaps.
+    let _lock = lock_env();
     let temp = tempfile::tempdir().unwrap();
     let stale = saved_workspace(temp.path(), &["acme"]);
     let root = stale.root_path.clone();
@@ -392,6 +394,8 @@ fn update_changes_the_workspace_as_it_is_on_disk_now() {
 
 #[test]
 fn update_needs_an_existing_workspace_but_no_global_config() {
+    // Saving collapses the root against HOME, which `with_temp_home` swaps.
+    let _lock = lock_env();
     let temp = tempfile::tempdir().unwrap();
     let missing = temp.path().join("nowhere");
     assert!(WorkspaceStore::update(&missing, |_| {}).is_err());
@@ -405,6 +409,8 @@ fn update_needs_an_existing_workspace_but_no_global_config() {
 
 #[test]
 fn a_config_write_leaves_only_the_config_file_behind() {
+    // Saving collapses the root against HOME, which `with_temp_home` swaps.
+    let _lock = lock_env();
     let temp = tempfile::tempdir().unwrap();
     let ws = saved_workspace(temp.path(), &["acme"]);
     WorkspaceStore::update(&ws.root_path, |ws| ws.orgs.clear()).unwrap();
