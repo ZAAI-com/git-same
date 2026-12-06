@@ -314,11 +314,20 @@ fn adopt_created_workspaces(app: &mut App, workspaces: Vec<WorkspaceConfig>) {
         return;
     }
     if let Some(ws) = app.workspaces.first().cloned() {
+        let switched = app
+            .active_workspace
+            .as_ref()
+            .is_none_or(|active| active.root_path != ws.root_path);
         app.base_path = Some(ws.expanded_base_path());
         app.sync_history = SyncHistoryManager::for_workspace(&ws.root_path)
             .and_then(|m| m.load())
             .unwrap_or_default();
         app.active_workspace = Some(ws);
+        if switched {
+            // What is discovered and scanned belongs to the workspace that
+            // was active until now.
+            app.reset_discovered_data();
+        }
     }
 }
 

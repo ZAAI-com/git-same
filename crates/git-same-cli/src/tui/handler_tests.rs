@@ -554,6 +554,18 @@ fn a_new_workspace_becomes_active_unless_a_sync_is_running() {
             .map(|active| &active.root_path),
         Some(&created.root_path)
     );
+    assert!(
+        app.orgs.is_empty(),
+        "what was discovered belongs to the workspace that was active before"
+    );
+    assert!(app.last_status_scan.is_none(), "forces a fresh status scan");
+
+    // Idle, and the active workspace is still the first one: nothing to drop.
+    let (mut app, ws) = app_with_active_workspace(&["acme"]);
+    adopt_created_workspaces(&mut app, vec![ws.clone(), created.clone()]);
+    assert_eq!(app.workspaces.len(), 2);
+    assert_eq!(app.orgs, vec!["acme"]);
+    assert!(app.last_status_scan.is_some());
 
     // Syncing: the list is reloaded, the syncing workspace stays active.
     let (mut app, ws) = app_with_active_workspace(&["acme"]);
@@ -567,6 +579,7 @@ fn a_new_workspace_becomes_active_unless_a_sync_is_running() {
         Some(&ws.root_path),
         "the sync reports to the active workspace, so it must stay"
     );
+    assert_eq!(app.orgs, vec!["acme"], "and so does what it discovered");
 }
 
 /// Points `GIT_SAME_CONFIG_DIR` at a folder until dropped. A redirected
