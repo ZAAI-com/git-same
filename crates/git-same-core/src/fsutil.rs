@@ -129,6 +129,34 @@ fn set_permissions(
     Ok(())
 }
 
+/// Takes an exclusive lock on `file`, trying again every `poll` while another
+/// holder has it, for up to `limit` (zero: one try).
+///
+/// Returns `Ok(true)` once the lock is held and `Ok(false)` when it is still
+/// held elsewhere after the wait. `sleep` does the waiting, so a caller with
+/// virtual time can pass its own. The lock belongs to this open file (flock,
+/// `LockFileEx`): another handle in the same process is turned away like
+/// another process, and closing `file` releases it.
+pub fn lock_within(
+    file: &std::fs::File,
+    limit: std::time::Duration,
+    poll: std::time::Duration,
+    sleep: &dyn Fn(std::time::Duration),
+) -> std::io::Result<bool> {
+    let mut waited = std::time::Duration::ZERO;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(true),
+            Err(std::fs::TryLockError::WouldBlock) if waited < limit => {
+                sleep(poll);
+                waited += poll;
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(false),
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
+}
+
 #[cfg(not(windows))]
 fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)

@@ -16,6 +16,10 @@ pub enum AppError {
     #[error("Configuration error: {0}")]
     Config(String),
 
+    /// Another process held the config lock for the whole bounded wait.
+    #[error("Another git-same process is changing the configuration")]
+    ConfigBusy,
+
     /// Authentication failed across all methods.
     #[error("Authentication failed: {0}")]
     Auth(String),
@@ -95,6 +99,7 @@ impl AppError {
             AppError::Provider(e) => e.is_retryable(),
             AppError::Git(e) => e.is_retryable(),
             AppError::MonitorAgent(e) => e.is_retryable(),
+            AppError::ConfigBusy => true,
             AppError::Io(e) => {
                 // Some I/O errors are retryable
                 matches!(
@@ -112,6 +117,8 @@ impl AppError {
     pub fn exit_code(&self) -> i32 {
         match self {
             AppError::Config(_) => 2,
+            // Same code as a busy monitor operation: both mean "try again".
+            AppError::ConfigBusy => 9,
             AppError::Auth(_) => 3,
             AppError::Provider(_) => 4,
             AppError::Git(_) => 5,
@@ -130,6 +137,7 @@ impl AppError {
             AppError::Config(_) => {
                 "Check your config file for syntax errors, or run 'gisa init' to create one"
             }
+            AppError::ConfigBusy => "Wait a moment and try again",
             AppError::Auth(_) => "Run 'gh auth login' to authenticate with GitHub CLI",
             AppError::Provider(e) => e.suggested_action(),
             AppError::Git(e) => e.suggested_action(),

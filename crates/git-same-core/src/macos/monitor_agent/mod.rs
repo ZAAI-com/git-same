@@ -72,7 +72,9 @@ pub fn controller_for_current_user(config_override: bool) -> Result<Controller, 
 /// Runs `write` under the control lock, so a preference write can never
 /// interleave with Start, Stop, or an installation. Where the managed
 /// service does not apply (other platforms, redirected environments) there
-/// is nothing to serialize against and `write` simply runs.
+/// is no control lock and `write` simply runs: config writers serialize
+/// among themselves with the config lock, which
+/// [`crate::config::with_config_lock`] takes inside this one.
 pub fn with_preference_lock<T>(write: impl FnOnce() -> T) -> Result<T, MonitorAgentError> {
     let Ok(user) = UserContext::resolve(false) else {
         return Ok(write());

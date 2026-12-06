@@ -11,7 +11,8 @@ use super::status::{derive_state, state_message, Facts, MonitorAgentStatus};
 use super::system::System;
 use super::{plist, LABEL, LEGACY_LABEL, OBSOLETE_FINDER_EXTENSION_ID};
 use crate::config::edit::{read_monitor_autostart, set_monitor_autostart};
-use crate::errors::MonitorAgentError;
+use crate::config::lock::{config_lock_path, ConfigFileLock, CONFIG_LOCK_WAIT};
+use crate::errors::{AppError, MonitorAgentError};
 use crate::ipc::StatusFileWriter;
 use crate::monitor::runtime_guard::{MonitorMode, RuntimeIdentity, RuntimeMonitorState};
 use std::path::{Path, PathBuf};
@@ -99,6 +100,19 @@ impl Controller {
 
     fn lock(&self, wait: Wait) -> Result<ControlLock> {
         ControlLock::acquire(&self.paths.control_lock, wait, self.system.as_ref())
+    }
+
+    /// Writes the persistent Start/Stop preference. Requires the control
+    /// lock; takes the config lock inside it, like every config writer, so a
+    /// writer that only takes the config lock (a redirected
+    /// `GIT_SAME_CONFIG_DIR` naming the default directory) cannot interleave.
+    fn write_autostart(&self, autostart: bool) -> std::result::Result<(), AppError> {
+        let _lock = ConfigFileLock::acquire(
+            &config_lock_path(&self.paths.config),
+            CONFIG_LOCK_WAIT,
+            &|d| self.system.sleep(d),
+        )?;
+        set_monitor_autostart(&self.paths.config, autostart)
     }
 
     // ------------------------------------------------------------------
@@ -248,7 +262,7 @@ impl Controller {
         }
         let stopped_before = read_monitor_autostart(&self.paths.config).is_ok_and(|on| !on);
         let disabled_before = self.launchd().is_disabled(LABEL)?;
-        set_monitor_autostart(&self.paths.config, true)
+        self.write_autostart(true)
             .map_err(|e| MonitorAgentError::Configuration(e.to_string()))?;
         self.launchd().enable(LABEL)?;
         if let Err(error) = self.bring_up(Intent::Explicit, restart) {
@@ -257,7 +271,7 @@ impl Controller {
             // back so a later login does not load a job that cannot start.
             if matches!(error, MonitorAgentError::MissingSource(_)) {
                 if stopped_before {
-                    set_monitor_autostart(&self.paths.config, false)
+                    self.write_autostart(false)
                         .map_err(|e| MonitorAgentError::Configuration(e.to_string()))?;
                 }
                 if disabled_before {
@@ -628,13 +642,11 @@ impl Controller {
     /// disabling and stopping were still attempted.
     fn stop_locked(&self) -> StopOutcome {
         // Never overwrites a malformed config: the edit refuses it.
-        let preference_error = set_monitor_autostart(&self.paths.config, false)
-            .err()
-            .map(|e| {
-                MonitorAgentError::Configuration(format!(
-                    "monitoring was stopped, but the preference could not be saved: {e}"
-                ))
-            });
+        let preference_error = self.write_autostart(false).err().map(|e| {
+            MonitorAgentError::Configuration(format!(
+                "monitoring was stopped, but the preference could not be saved: {e}"
+            ))
+        });
         let mut outcome = StopOutcome {
             preference_error,
             ..Default::default()

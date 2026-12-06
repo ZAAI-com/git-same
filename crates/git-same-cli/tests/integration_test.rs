@@ -485,6 +485,57 @@ fn test_workspace_default_rejects_ambiguous_folder_name() {
     );
 }
 
+/// The config lock serializes writers across processes on every platform,
+/// also with a redirected config directory.
+#[test]
+fn test_config_write_waits_for_a_lock_held_by_another_process() {
+    use tempfile::TempDir;
+
+    let temp = TempDir::new().expect("Failed to create temp dir");
+    let home = temp.path().join("home");
+    let ws = home.join("repos").join("work");
+    setup_registered_workspaces(&home, std::slice::from_ref(&ws));
+
+    let lock_path = home.join(".config").join("git-same").join("config.lock");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .expect("Failed to open the config lock");
+    held.lock().expect("Failed to take the config lock");
+
+    let mut child = command_with_temp_env(&home)
+        .args(["workspace", "default", "work"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("Failed to execute git-same");
+    // Far longer than the command needs when nothing holds the lock.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let still_waiting = child.try_wait().expect("Failed to poll git-same").is_none();
+    drop(held);
+    let output = child
+        .wait_with_output()
+        .expect("Failed to wait for git-same");
+
+    assert!(
+        still_waiting,
+        "the write did not wait for the lock.\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.status.success(),
+        "workspace default failed after the lock was released.\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let default_workspace = read_default_workspace(&default_config_path(&home))
+        .expect("Expected default_workspace to be set");
+    assert!(Path::new(&default_workspace).ends_with(Path::new("repos").join("work")));
+}
+
 #[test]
 fn test_scan_register_requires_init() {
     use tempfile::TempDir;

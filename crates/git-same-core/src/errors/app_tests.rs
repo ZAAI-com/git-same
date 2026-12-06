@@ -86,3 +86,12 @@ fn test_suggested_action_returns_useful_text() {
         "Run 'gh auth login' to authenticate with GitHub CLI"
     );
 }
+
+#[test]
+fn a_busy_config_is_retryable_with_the_busy_exit_code() {
+    let err = AppError::ConfigBusy;
+    assert!(err.is_retryable());
+    assert_eq!(err.exit_code(), MonitorAgentError::Busy.exit_code());
+    assert_eq!(err.suggested_action(), "Wait a moment and try again");
+    assert!(err.to_string().contains("changing the configuration"));
+}

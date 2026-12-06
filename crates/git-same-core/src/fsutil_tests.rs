@@ -111,3 +111,73 @@ fn sync_dir_ignores_missing_directories() {
     )));
     sync_dir(None);
 }
+
+fn open_lock(path: &Path) -> std::fs::File {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .unwrap()
+}
+
+#[test]
+fn lock_within_takes_a_free_lock_without_sleeping() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = open_lock(&dir.path().join("x.lock"));
+    let slept = std::cell::Cell::new(0);
+    let held = lock_within(
+        &file,
+        std::time::Duration::from_secs(1),
+        std::time::Duration::from_millis(100),
+        &|_| slept.set(slept.get() + 1),
+    )
+    .unwrap();
+    assert!(held);
+    assert_eq!(slept.get(), 0);
+}
+
+#[test]
+fn lock_within_gives_up_after_the_limit_when_another_handle_holds_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("x.lock");
+    let holder = open_lock(&path);
+    holder.lock().unwrap();
+    let contender = open_lock(&path);
+
+    let slept = std::cell::Cell::new(0);
+    let held = lock_within(
+        &contender,
+        std::time::Duration::from_millis(300),
+        std::time::Duration::from_millis(100),
+        &|_| slept.set(slept.get() + 1),
+    )
+    .unwrap();
+    assert!(!held);
+    assert_eq!(
+        slept.get(),
+        3,
+        "one try per poll until the limit, then busy"
+    );
+
+    let no_wait = lock_within(
+        &contender,
+        std::time::Duration::ZERO,
+        std::time::Duration::from_millis(100),
+        &|_| panic!("a zero limit never sleeps"),
+    )
+    .unwrap();
+    assert!(!no_wait);
+
+    // A child forked by another test thread may keep the closed handle for
+    // a moment, so the free lock gets a short real wait.
+    drop(holder);
+    assert!(lock_within(
+        &contender,
+        std::time::Duration::from_secs(2),
+        std::time::Duration::from_millis(10),
+        &std::thread::sleep,
+    )
+    .unwrap());
+}

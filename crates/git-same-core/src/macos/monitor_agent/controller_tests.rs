@@ -407,6 +407,37 @@ fn changed_owner_source_updates_the_helper_with_one_restart() {
 // ------------------------------------------------------- stop / disable
 
 #[test]
+fn stop_writes_the_preference_only_once_the_config_lock_is_free() {
+    let env = env();
+    env.write_config("[monitor]\nautostart = true\n");
+    // A config writer that takes only the config lock, like one whose
+    // GIT_SAME_CONFIG_DIR names the default directory.
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(config_lock_path(&env.paths.config))
+        .unwrap();
+    held.lock().unwrap();
+    let controller = env.controller();
+    let stopper = std::thread::spawn(move || controller.stop().map(|s| s.state));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        read_monitor_autostart(&env.paths.config).unwrap(),
+        "the preference was written while another writer held the config lock"
+    );
+    drop(held);
+
+    assert_eq!(
+        stopper.join().unwrap().unwrap(),
+        MonitorAgentState::Disabled
+    );
+    assert!(!read_monitor_autostart(&env.paths.config).unwrap());
+    assert!(env.system.with(|s| s.slept) > Duration::ZERO);
+}
+
+#[test]
 fn stop_persists_disables_and_stops() {
     let env = env();
     env.write_config("[monitor]\nautostart = true\n");

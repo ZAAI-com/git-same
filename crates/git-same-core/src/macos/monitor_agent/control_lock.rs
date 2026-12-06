@@ -5,7 +5,7 @@
 
 use super::system::System;
 use crate::errors::MonitorAgentError;
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions};
 use std::path::Path;
 use std::time::Duration;
 
@@ -43,24 +43,17 @@ impl ControlLock {
             .open(path)
             .map_err(|e| MonitorAgentError::io("Failed to open the monitor control lock", e))?;
 
-        let mut waited = Duration::ZERO;
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(Self { _file: file }),
-                Err(TryLockError::WouldBlock) => match wait {
-                    Wait::UpTo(limit) if waited < limit => {
-                        system.sleep(POLL);
-                        waited += POLL;
-                    }
-                    _ => return Err(MonitorAgentError::Busy),
-                },
-                Err(TryLockError::Error(e)) => {
-                    return Err(MonitorAgentError::io(
-                        "Failed to lock the monitor control lock",
-                        e,
-                    ))
-                }
-            }
+        let limit = match wait {
+            Wait::No => Duration::ZERO,
+            Wait::UpTo(limit) => limit,
+        };
+        match crate::fsutil::lock_within(&file, limit, POLL, &|d| system.sleep(d)) {
+            Ok(true) => Ok(Self { _file: file }),
+            Ok(false) => Err(MonitorAgentError::Busy),
+            Err(e) => Err(MonitorAgentError::io(
+                "Failed to lock the monitor control lock",
+                e,
+            )),
         }
     }
 }
