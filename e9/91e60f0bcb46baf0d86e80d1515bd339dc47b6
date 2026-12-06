@@ -1,0 +1,50 @@
+crates/git-same-cli/src/tui/app.rs
+  s_1d726f93ac8495::t_ffd99affba8bf9 221-225,343
+crates/git-same-cli/src/tui/handler_tests.rs
+  s_1d726f93ac8495::t_5072ad9541f314 669,674,690,827,862-895,901,903
+  s_1d726f93ac8495::t_186038e589a2ea 666,671,677,683,688,828,833-837,843-861
+  s_1d726f93ac8495::t_1da28f8aa6468d 642,655,663-665,667-668,670,672-673,675-676,678-682,684-687,689,691,781,797,896-900,902,904-906
+crates/git-same-cli/src/setup/handler_tests.rs
+  s_1d726f93ac8495::t_5072ad9541f314 851,856-857,863-864,872,874,877-887,889-891,893-914
+  s_1d726f93ac8495::t_ffd99affba8bf9 834
+  s_1d726f93ac8495::t_011981251b828d 888,892
+crates/git-same-cli/src/tui/backend.rs
+  s_1d726f93ac8495::t_ffd99affba8bf9 321-325
+  s_1d726f93ac8495::t_94d332e92fd6f9 305-311,314-315
+  s_1d726f93ac8495::t_5704cda877d5b9 316-317,326-327,331
+crates/git-same-cli/src/tui/handler.rs
+  s_1d726f93ac8495::t_94d332e92fd6f9 81,83,86,438,440
+  s_1d726f93ac8495::t_ffd99affba8bf9 278,282,443-447
+crates/git-same-cli/src/tui/screens/workspaces.rs
+  s_1d726f93ac8495::t_ffd99affba8bf9 144-146,148-152
+  s_1d726f93ac8495::t_1b2d501e8854dc 141,153
+crates/git-same-cli/src/tui/event.rs
+  s_1d726f93ac8495::t_ffd99affba8bf9 54-55
+  s_1d726f93ac8495::t_1559b8cd1c1665 45-50
+crates/git-same-cli/src/tui/screens/workspaces_tests.rs
+  s_1d726f93ac8495::t_186038e589a2ea 385,389
+  s_1d726f93ac8495::t_e870ae7c1a2b95 403-451
+  s_1d726f93ac8495::t_fd6b317f171335 452-453
+crates/git-same-core/src/setup/state.rs
+  s_1d726f93ac8495::t_68778f5e2a9968 100-103,229-230,415-418
+  s_1d726f93ac8495::t_ffd99affba8bf9 5-11,96-99,419
+  s_1d726f93ac8495::t_e74eefac901f7c 420-421
+crates/git-same-cli/src/setup/handler.rs
+  s_1d726f93ac8495::t_1559b8cd1c1665 98,185,201,204,207,209-211,214,217-220
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e991e60f0bcb46baf0d86e80d1515bd339dc47b6",
+  "prompts": {},
+  "sessions": {
+    "s_1d726f93ac8495": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18b103f2-79bc-429c-b190-ca68c9168738",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
