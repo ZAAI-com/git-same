@@ -1,0 +1,76 @@
+crates/git-same-core/src/macos/monitor_agent/controller_tests.rs
+  s_ce02e29470798a::t_26cce148e1e847 410-439
+  s_c54a7fa4deace4::t_caf9514d0de102 409
+crates/git-same-core/src/fsutil.rs
+  s_ce02e29470798a::t_ef8814ff0a287e 132-159
+crates/git-same-core/src/config/lock_tests.rs
+  s_ce02e29470798a::t_a66a8fed43fc13 2,4-18,35-48,53-120,123-155
+  s_ce02e29470798a::t_1ace2014102520 49-52,121-122
+crates/git-same-core/src/config/lock.rs
+  s_ce02e29470798a::t_4ecd7cc9b40c17 6-25,27-28,30-44,48-49,54-63,65-66,72,74-75,80-166
+  s_ce02e29470798a::t_196d0d4b2bcb4f 64,67-71
+  s_280767ea07abd1::t_3ade29ce649559 167
+crates/git-same-core/src/errors/app.rs
+  s_e0c00773599397::t_09305bdbb7355f 19-22,102,120-121,140
+crates/git-same-core/src/macos/monitor_agent/mod.rs
+  s_ce02e29470798a::t_98c6aa85bfbfa0 75-77
+crates/git-same-cli/tests/integration_test.rs
+  s_ce02e29470798a::t_df06415101b0d8 488-516,518,522-538
+  s_ce02e29470798a::t_1ace2014102520 517,519-521
+crates/git-same-core/src/fsutil_tests.rs
+  s_ce02e29470798a::t_73072093b39cd4 114-157,163-172,175-177,181-183
+  s_ce02e29470798a::t_3d29d228e9138a 173-174,178-180
+  s_ce02e29470798a::t_1ace2014102520 158-162
+.claude/CLAUDE.md
+  s_ce02e29470798a::t_21eb51d30fb84c 58
+crates/git-same-core/src/macos/monitor_agent/controller.rs
+  s_ce02e29470798a::t_1ace2014102520 645-649
+  s_ce02e29470798a::t_79d354a14f60cb 14-15,105-117,265,274
+crates/git-same-core/src/config/mod.rs
+  s_ce02e29470798a::t_98c6aa85bfbfa0 14,22
+crates/git-same-core/src/macos/monitor_agent/control_lock.rs
+  s_ce02e29470798a::t_9c91cf36ff42d9 46-56
+  s_ce02e29470798a::t_673810de4a0a1e 8
+crates/git-same-core/src/errors/app_tests.rs
+  s_ce02e29470798a::t_9772e6b45861de 89-97
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "95d61ace9e6d7c8b66036a2e362f8103611e2c94",
+  "prompts": {},
+  "sessions": {
+    "s_280767ea07abd1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "190e3f76-41d4-49c9-87d7-43e2a397652e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    },
+    "s_c54a7fa4deace4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d9d9be91-4384-4955-a438-2621930fa1e4",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    },
+    "s_ce02e29470798a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "701f4e1b-4b5e-4257-b686-5fcf3095a3cc",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    },
+    "s_e0c00773599397": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3ab81c64-0d96-4566-9060-2be18285cf13",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
