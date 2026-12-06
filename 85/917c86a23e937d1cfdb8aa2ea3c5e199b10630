@@ -1,0 +1,21 @@
+crates/git-same-core/src/setup/mod.rs
+  s_1d726f93ac8495::t_ffd99affba8bf9 176-183
+crates/git-same-cli/src/commands/scan.rs
+  s_1d726f93ac8495::t_1559b8cd1c1665 72-78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "85917c86a23e937d1cfdb8aa2ea3c5e199b10630",
+  "prompts": {},
+  "sessions": {
+    "s_1d726f93ac8495": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18b103f2-79bc-429c-b190-ca68c9168738",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
