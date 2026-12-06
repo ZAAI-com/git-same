@@ -1,0 +1,19 @@
+crates/git-same-core/src/git/shell.rs
+  s_1d726f93ac8495::t_68778f5e2a9968 662-663,677-680,687
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1597b15869039ca451be8f1d2b241eda9f72a3e6",
+  "prompts": {},
+  "sessions": {
+    "s_1d726f93ac8495": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18b103f2-79bc-429c-b190-ca68c9168738",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
