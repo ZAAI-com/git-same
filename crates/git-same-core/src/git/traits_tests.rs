@@ -273,8 +273,43 @@ mod mock_tests {
     #[test]
     fn test_mock_list_ignored_files() {
         let mock = MockGit::new();
-        let files = mock.list_ignored_files(Path::new("/tmp/repo")).unwrap();
+        let files = mock
+            .list_ignored_files(Path::new("/tmp/repo"), &[])
+            .unwrap();
         assert!(files.is_empty());
+
+        let mut config = MockConfig::default();
+        config
+            .ignored_files
+            .insert("/tmp/repo".to_string(), vec!["config/.env".to_string()]);
+        let mock = MockGit::with_config(config);
+        let files = mock
+            .list_ignored_files(Path::new("/tmp/repo"), &[])
+            .unwrap();
+        assert_eq!(files, vec!["config/.env".to_string()]);
+        assert_eq!(
+            mock.call_log().ignored_listings,
+            vec!["/tmp/repo".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_mock_list_ignored_files_skips_folders_not_file_names() {
+        let mut config = MockConfig::default();
+        config.ignored_files.insert(
+            "/tmp/repo".to_string(),
+            vec![
+                "config/.env".to_string(),
+                "node_modules/pkg/.env".to_string(),
+                ".env/token".to_string(),
+            ],
+        );
+        let mock = MockGit::with_config(config);
+        let skip = vec!["node_modules".to_string(), ".env".to_string()];
+        let files = mock
+            .list_ignored_files(Path::new("/tmp/repo"), &skip)
+            .unwrap();
+        assert_eq!(files, vec!["config/.env".to_string()]);
     }
 
     #[test]

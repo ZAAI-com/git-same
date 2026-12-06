@@ -160,3 +160,19 @@ fn test_cache_load_nonexistent() {
     let loaded = manager.load().expect("load cache");
     assert!(loaded.is_none());
 }
+
+#[test]
+fn invalidate_workspace_cache_removes_the_cache_and_tolerates_a_missing_one() {
+    let temp_dir = TempDir::new().expect("temp dir");
+    let manager = CacheManager::for_workspace(temp_dir.path()).expect("manager");
+    let cache = DiscoveryCache::new("testuser".to_string(), HashMap::new());
+    manager.save(&cache).expect("save cache");
+    assert!(manager.path().exists());
+
+    invalidate_workspace_cache(temp_dir.path());
+    assert!(!manager.path().exists());
+
+    // Nothing left to remove: still fine.
+    invalidate_workspace_cache(temp_dir.path());
+    assert!(!manager.path().exists());
+}

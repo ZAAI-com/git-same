@@ -180,3 +180,171 @@ async fn workspace_key_d_does_not_clear_when_already_default() {
     );
     assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
 }
+
+fn render_output(app: &App) -> String {
+    let backend = ratatui::backend::TestBackend::new(110, 32);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| render(app, frame)).unwrap();
+
+    let buffer = terminal.backend().buffer();
+    let mut text = String::new();
+    for y in 0..buffer.area.height {
+        for x in 0..buffer.area.width {
+            text.push_str(buffer[(x, y)].symbol());
+        }
+        text.push('\n');
+    }
+    text
+}
+
+#[test]
+fn render_shows_a_failed_action() {
+    let mut app = build_workspace_app(None);
+    assert!(!render_output(&app).contains("Error:"));
+
+    // What [e] sets when the provider cannot be authenticated.
+    app.error_message = Some("Cannot edit organizations: not logged in".to_string());
+    assert!(render_output(&app).contains("Error: Cannot edit organizations: not logged in"));
+}
+
+use crate::tui::app::{Operation, OperationState};
+
+fn discovering(operation: Operation) -> OperationState {
+    OperationState::Discovering {
+        operation,
+        message: "Discovering".to_string(),
+    }
+}
+
+fn running(operation: Operation) -> OperationState {
+    OperationState::Running {
+        operation,
+        total: 5,
+        completed: 3,
+        failed: 0,
+        skipped: 0,
+        current_repo: String::new(),
+        with_updates: 0,
+        cloned: 0,
+        synced: 0,
+        to_clone: 0,
+        to_sync: 5,
+        total_new_commits: 0,
+        started_at: std::time::Instant::now(),
+        active_repos: Vec::new(),
+        throughput_samples: Vec::new(),
+        last_sample_completed: 0,
+    }
+}
+
+/// Both states a sync is in while it works: discovery, then clone and fetch.
+fn sync_states() -> [OperationState; 2] {
+    [discovering(Operation::Sync), running(Operation::Sync)]
+}
+
+async fn press(app: &mut App, code: KeyCode) {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    handle_key(app, KeyEvent::new(code, KeyModifiers::NONE), &tx).await;
+    assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+}
+
+#[tokio::test]
+async fn workspace_key_e_is_refused_while_that_workspace_syncs() {
+    for state in sync_states() {
+        let mut app = build_workspace_app(None);
+        app.operation_state = state;
+
+        press(&mut app, KeyCode::Char('e')).await;
+
+        assert_eq!(app.screen, Screen::Workspaces, "the picker must not open");
+        assert!(app.setup_state.is_none());
+        let message = app.error_message.as_deref().unwrap_or_default();
+        assert!(message.contains("syncing"), "{message}");
+    }
+}
+
+#[test]
+fn only_the_syncing_workspace_is_locked_for_org_edits() {
+    let mut app = build_workspace_app(None);
+    let active = app.active_workspace.clone().unwrap();
+    let other = WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/other-ws"));
+    assert!(!is_being_synced(&app, &active), "no sync is running");
+
+    for state in sync_states() {
+        app.operation_state = state;
+        assert!(is_being_synced(&app, &active));
+        assert!(
+            !is_being_synced(&app, &other),
+            "a sync only holds the orgs of the active workspace"
+        );
+    }
+
+    // A status scan reads the disk, not the org selection.
+    for state in [discovering(Operation::Status), running(Operation::Status)] {
+        app.operation_state = state;
+        assert!(!is_being_synced(&app, &active));
+    }
+}
+
+/// Two workspaces, the first one active, the cursor on the second.
+fn app_with_second_workspace_selected() -> (App, WorkspaceConfig, WorkspaceConfig) {
+    let mut app = build_workspace_app(None);
+    let active = app.active_workspace.clone().unwrap();
+    let other = WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/other-ws"));
+    app.workspaces.push(other.clone());
+    app.workspace_index = 1;
+    (app, active, other)
+}
+
+#[tokio::test]
+async fn workspace_enter_cannot_leave_a_syncing_workspace() {
+    for state in sync_states() {
+        let (mut app, active, _other) = app_with_second_workspace_selected();
+        app.operation_state = state;
+
+        press(&mut app, KeyCode::Enter).await;
+
+        assert_eq!(app.screen, Screen::Workspaces);
+        assert_eq!(
+            app.active_workspace.as_ref().map(|ws| &ws.root_path),
+            Some(&active.root_path),
+            "the sync reports to the active workspace, so it must stay"
+        );
+        let message = app.error_message.as_deref().unwrap_or_default();
+        assert!(message.contains("sync is running"), "{message}");
+    }
+}
+
+#[tokio::test]
+async fn workspace_enter_switches_when_no_sync_runs() {
+    // A status scan does not pin the workspace.
+    for state in [OperationState::Idle, running(Operation::Status)] {
+        let (mut app, _active, other) = app_with_second_workspace_selected();
+        app.operation_state = state;
+
+        press(&mut app, KeyCode::Enter).await;
+
+        assert_eq!(app.screen, Screen::Dashboard);
+        assert_eq!(
+            app.active_workspace.as_ref().map(|ws| &ws.root_path),
+            Some(&other.root_path)
+        );
+        assert!(app.error_message.is_none());
+    }
+}
+
+#[tokio::test]
+async fn workspace_enter_reopens_the_syncing_workspace() {
+    let (mut app, active, _other) = app_with_second_workspace_selected();
+    app.workspace_index = 0;
+    app.operation_state = running(Operation::Sync);
+
+    press(&mut app, KeyCode::Enter).await;
+
+    assert_eq!(app.screen, Screen::Dashboard);
+    assert_eq!(
+        app.active_workspace.as_ref().map(|ws| &ws.root_path),
+        Some(&active.root_path)
+    );
+    assert!(app.error_message.is_none());
+}

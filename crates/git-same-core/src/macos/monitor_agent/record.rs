@@ -100,9 +100,19 @@ pub fn file_stamp(path: &Path) -> Option<(u64, u64)> {
 /// SHA-256 of a file as lowercase hex.
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
+    use std::io::Read;
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
-    std::io::copy(&mut file, &mut hasher)?;
+    // sha2 0.11 hashers no longer implement `io::Write`, so `io::copy` is out.
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err),
+        }
+    }
     Ok(hasher
         .finalize()
         .iter()

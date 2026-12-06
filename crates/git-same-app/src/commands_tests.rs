@@ -376,6 +376,27 @@ fn save_workspace_can_clear_existing_default() {
     assert!(Config::load().unwrap().default_workspace.is_none());
 }
 
+#[test]
+fn save_workspace_drops_the_discovery_cache_even_when_orgs_are_unchanged() {
+    let temp = TestDir::new("workspace-cache");
+    let _env = ConfigEnvGuard::new(temp.path());
+    ensure_config().unwrap();
+    let root = temp.path().join("workspace");
+    let detail = save_workspace(workspace_input(&root)).unwrap();
+    let cache = root.join(".git-same/cache.json");
+    std::fs::write(&cache, "{}").unwrap();
+
+    // Same orgs: a filter or the provider may still have changed, and the
+    // cache holds what was found under the old ones.
+    save_workspace(WorkspaceInput {
+        id: Some(detail.id),
+        ..workspace_input(&root)
+    })
+    .unwrap();
+
+    assert!(!cache.exists());
+}
+
 #[tokio::test]
 async fn read_workspace_structure_uses_discovery_cache() {
     let temp = TestDir::new("workspace-structure");

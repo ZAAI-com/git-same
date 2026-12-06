@@ -1,4 +1,4 @@
-name: S3 - Publish Homebrew (Cask + Formula)
+name: S3 - Publish Homebrew
 
 on:
   workflow_dispatch:

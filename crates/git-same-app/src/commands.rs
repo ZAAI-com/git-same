@@ -1,5 +1,5 @@
 use git_same_core::auth::get_auth_for_provider;
-use git_same_core::cache::{CacheManager, DiscoveryCache};
+use git_same_core::cache::{invalidate_workspace_cache, CacheManager, DiscoveryCache};
 use git_same_core::checks::CheckResult;
 use git_same_core::config::workspace::tilde_collapse_path;
 use git_same_core::config::{
@@ -355,6 +355,13 @@ pub fn save_workspace(input: WorkspaceInput) -> Result<WorkspaceDetailDto, Strin
     // `save`/`delete` update the global registry, so both take the lock.
     with_config_lock(|| WorkspaceManager::save(&workspace)).map_err(error_string)?;
 
+    // The discovery cache holds the repos found under the previous provider,
+    // orgs and filters, so a sync that reused it would miss a newly added org
+    // or newly included forks. Every save clears it: comparing each discovery
+    // input would be easy to leave incomplete, and a save only costs the next
+    // sync one discovery. A new or moved root may also hold an old cache.
+    invalidate_workspace_cache(&workspace.root_path);
+
     if let Some(previous) = previous {
         if !same_path(&previous.root_path, &workspace.root_path) {
             folder_icon::clear_or_log(&previous.root_path);
@@ -590,22 +597,10 @@ fn nudge_monitor_refresh() {
     spawn_refresh_all();
 }
 
-/// The monitor is reachable over a Unix socket only.
-#[cfg(unix)]
+/// Bounded, so a busy monitor cannot pin a task and a socket per save.
 fn spawn_refresh_all() {
-    tauri::async_runtime::spawn(async {
-        let Ok(ipc) = IpcConfig::default_path() else {
-            return;
-        };
-        let _ = git_same_core::ipc::UnixSocketClient::new(ipc.socket_path())
-            .refresh_all()
-            .await;
-    });
+    tauri::async_runtime::spawn(git_same_core::ipc::nudge_refresh_all());
 }
-
-/// No socket on this platform: nothing to nudge.
-#[cfg(not(unix))]
-fn spawn_refresh_all() {}
 
 #[tauri::command]
 pub async fn discover_provider_orgs(

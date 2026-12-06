@@ -10,7 +10,7 @@ use super::event::{AppEvent, BackendMessage};
 use super::screens;
 use crate::setup::state::{SetupOutcome, SetupStep};
 use git_same_core::cache::SyncHistoryManager;
-use git_same_core::config::WorkspaceManager;
+use git_same_core::config::{WorkspaceConfig, WorkspaceManager};
 use git_same_core::domain::RepoPathTemplate;
 use git_same_core::types::SyncHistoryEntry;
 
@@ -23,16 +23,7 @@ pub async fn handle_event(app: &mut App, event: AppEvent, backend_tx: &Unbounded
         AppEvent::Terminal(key) => handle_key(app, key, backend_tx).await,
         AppEvent::Backend(msg) => handle_backend_message(app, msg, backend_tx),
         AppEvent::Tick => {
-            let sync_in_progress = matches!(
-                &app.operation_state,
-                OperationState::Discovering {
-                    operation: Operation::Sync,
-                    ..
-                } | OperationState::Running {
-                    operation: Operation::Sync,
-                    ..
-                }
-            );
+            let sync_in_progress = app.sync_in_progress();
 
             // Keep operation animations active even when their UI is hidden.
             if sync_in_progress || app.status_loading {
@@ -222,19 +213,14 @@ async fn handle_setup_wizard_key(app: &mut App, key: KeyEvent) {
     crate::setup::handler::handle_key(setup, key).await;
 
     if setup.should_quit {
-        if matches!(setup.outcome, Some(SetupOutcome::Completed)) {
+        let completed = matches!(setup.outcome, Some(SetupOutcome::Completed));
+        let edited_root = setup.edit_workspace.as_ref().map(|ws| ws.root_path.clone());
+        if let (true, Some(root)) = (completed, edited_root) {
+            finish_org_edit(app, &root);
+        } else if matches!(setup.outcome, Some(SetupOutcome::Completed)) {
             // Reload workspaces and go to dashboard
             match WorkspaceManager::list() {
-                Ok(workspaces) => {
-                    app.workspaces = workspaces;
-                    if let Some(ws) = app.workspaces.first().cloned() {
-                        app.base_path = Some(ws.expanded_base_path());
-                        app.sync_history = SyncHistoryManager::for_workspace(&ws.root_path)
-                            .and_then(|m| m.load())
-                            .unwrap_or_default();
-                        app.active_workspace = Some(ws);
-                    }
-                }
+                Ok(workspaces) => adopt_created_workspaces(app, workspaces),
                 Err(e) => {
                     app.error_message = Some(format!("Failed to load workspaces: {}", e));
                     app.workspaces.clear();
@@ -247,7 +233,7 @@ async fn handle_setup_wizard_key(app: &mut App, key: KeyEvent) {
             app.screen = Screen::Dashboard;
             app.screen_stack.clear();
         } else {
-            // Cancelled — return to previous screen when available, else quit.
+            // Cancelled: return to previous screen when available, else quit.
             app.setup_state = None;
             if app.screen_stack.is_empty() {
                 app.should_quit = true;
@@ -255,6 +241,62 @@ async fn handle_setup_wizard_key(app: &mut App, key: KeyEvent) {
                 app.go_back();
             }
         }
+    }
+}
+
+/// Take over the workspaces reloaded after the wizard created one.
+///
+/// The first workspace becomes the active one, except while a sync runs:
+/// that sync reports to the active workspace, so the one it started on stays.
+fn adopt_created_workspaces(app: &mut App, workspaces: Vec<WorkspaceConfig>) {
+    app.workspaces = workspaces;
+    if app.sync_in_progress() && app.active_workspace.is_some() {
+        return;
+    }
+    if let Some(ws) = app.workspaces.first().cloned() {
+        app.base_path = Some(ws.expanded_base_path());
+        app.sync_history = SyncHistoryManager::for_workspace(&ws.root_path)
+            .and_then(|m| m.load())
+            .unwrap_or_default();
+        app.active_workspace = Some(ws);
+    }
+}
+
+/// Reload workspaces after an org edit and return to the Workspaces screen.
+fn finish_org_edit(app: &mut App, root: &std::path::Path) {
+    match WorkspaceManager::list() {
+        Ok(workspaces) => apply_org_edit(app, workspaces, root),
+        Err(e) => {
+            app.error_message = Some(format!("Failed to load workspaces: {}", e));
+        }
+    }
+    app.setup_state = None;
+    app.go_back();
+}
+
+/// Take over the workspaces reloaded after an org edit.
+///
+/// When the edited workspace is the active one and its orgs changed, what was
+/// discovered and scanned under the old orgs is dropped, as on a workspace
+/// switch. Otherwise the dashboard would keep counting a deselected org until
+/// the next sync.
+fn apply_org_edit(app: &mut App, workspaces: Vec<WorkspaceConfig>, root: &std::path::Path) {
+    let edited = workspaces.iter().find(|ws| ws.root_path == root).cloned();
+    app.workspaces = workspaces;
+    let Some(edited) = edited else {
+        return;
+    };
+    let Some(active) = app
+        .active_workspace
+        .as_ref()
+        .filter(|active| active.root_path == root)
+    else {
+        return;
+    };
+    let orgs_changed = active.orgs != edited.orgs;
+    app.active_workspace = Some(edited);
+    if orgs_changed {
+        app.reset_discovered_data();
     }
 }
 
@@ -329,10 +371,7 @@ fn handle_backend_message(
             if let Some(setup) = app.setup_state.as_mut() {
                 setup.org_discovery_in_progress = false;
                 if setup.step == SetupStep::SelectOrgs {
-                    setup.orgs = orgs;
-                    setup.org_index = 0;
-                    setup.org_loading = false;
-                    setup.org_error = None;
+                    setup.apply_discovered_orgs(orgs);
                 }
             }
         }

@@ -374,13 +374,37 @@ impl App {
                     .and_then(|m| m.load())
                     .unwrap_or_default();
             self.active_workspace = Some(ws);
-            // Reset discovered data when switching workspace
-            self.repos_by_org.clear();
-            self.all_repos.clear();
-            self.orgs.clear();
-            self.local_repos.clear();
-            self.last_status_scan = None;
+            self.reset_discovered_data();
         }
+    }
+
+    /// Whether a sync is discovering or running.
+    ///
+    /// A sync always works on the active workspace: it starts there, and the
+    /// Workspaces screen and the setup wizard keep that workspace active
+    /// until the sync is done.
+    pub fn sync_in_progress(&self) -> bool {
+        matches!(
+            &self.operation_state,
+            OperationState::Discovering {
+                operation: Operation::Sync,
+                ..
+            } | OperationState::Running {
+                operation: Operation::Sync,
+                ..
+            }
+        )
+    }
+
+    /// Drop what was discovered and scanned for the active workspace. Used
+    /// when the workspace is switched or its orgs change, so the dashboard
+    /// never shows repos of another workspace or of a deselected org.
+    pub fn reset_discovered_data(&mut self) {
+        self.repos_by_org.clear();
+        self.all_repos.clear();
+        self.orgs.clear();
+        self.local_repos.clear();
+        self.last_status_scan = None;
     }
 
     /// Navigate to a new screen, pushing current onto the stack.

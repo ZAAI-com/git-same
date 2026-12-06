@@ -1,8 +1,8 @@
 //! Per-repo rescans that mutate an in-memory `FinderStatus` in place.
 //!
-//! Used by both the FSEvents-driven scan loop and the socket `REFRESH <path>`
-//! handler so they share one consistent merge implementation and never need
-//! a full `scan_all`.
+//! Used by the monitor loop to flush FSEvents-driven rescans and socket
+//! `REFRESH <path>` requests together, so both share one consistent merge
+//! implementation and never need a full `scan_all`.
 
 use crate::api::RepoScanService;
 use crate::types::FinderStatus;
@@ -49,6 +49,13 @@ pub fn rescan_and_merge(
 fn is_git_repo(path: &Path) -> bool {
     let dot_git = path.join(".git");
     dot_git.is_dir() || dot_git.is_file() || path.join("HEAD").is_file()
+}
+
+/// Whether `repo_path` belongs to a workspace: an existing workspace entry,
+/// or a path under a workspace root (a fresh clone). Everything else is
+/// ambient.
+pub(crate) fn belongs_to_workspace(status: &FinderStatus, repo_path: &Path) -> bool {
+    labels_for(status, repo_path).0.is_some()
 }
 
 /// Recover the workspace + org labels for a repo path.

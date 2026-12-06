@@ -3,30 +3,61 @@
 //! This module provides the real implementation of git operations
 //! by invoking git commands through the shell.
 
+use crate::auth::process::run_with_timeout;
 use crate::errors::GitError;
 use crate::git::traits::{
-    BranchInfo, CloneOptions, FetchResult, GitOperations, PullResult, RemoteInfo, RepoStatus,
-    WorktreeInfo,
+    lies_in_skipped_dir, BranchInfo, CloneOptions, FetchResult, GitOperations, PullResult,
+    RemoteInfo, RepoStatus, WorktreeInfo,
 };
-use std::path::Path;
+use std::collections::HashSet;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::OnceLock;
+use std::time::Duration;
 use tracing::{debug, trace};
+
+/// Apple's `/usr/bin/git`: a launcher that looks up the active developer
+/// directory on every call before starting the real git.
+const APPLE_GIT_LAUNCHER: &str = "/usr/bin/git";
+
+/// How long resolving the real git through `xcrun` may take.
+const XCRUN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Most pathspec bytes handed to one `git ls-files` call. Windows caps a
+/// whole command line at 32,767 characters, far below the POSIX limits, so
+/// the batches stay well under that.
+const PATHSPEC_BATCH_BYTES: usize = 16 * 1024;
+
+/// The git program every call runs, resolved once per process.
+static GIT_PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 
 /// Shell-based git operations.
 ///
 /// This implementation executes git commands via the shell and parses their output.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct ShellGit;
+pub struct ShellGit {
+    /// Background callers (the monitor) do not emit git trace2 events.
+    background: bool,
+}
 
 impl ShellGit {
     /// Creates a new ShellGit instance.
     pub fn new() -> Self {
-        Self
+        Self { background: false }
     }
 
-    /// Runs a git command and returns the output.
-    fn run_git(&self, args: &[&str], cwd: Option<&Path>) -> Result<Output, GitError> {
-        let mut cmd = Command::new("git");
+    /// A ShellGit for the background monitor. Its git calls skip trace2
+    /// events, so a user's trace2 target (an activity daemon, for example)
+    /// sees the user's own git work instead of thousands of status reads per
+    /// scan, and each call is cheaper.
+    pub fn background() -> Self {
+        Self { background: true }
+    }
+
+    /// Builds a git command with the environment every call runs under.
+    fn command_for(&self, program: &Path, args: &[&str], cwd: Option<&Path>) -> Command {
+        let mut cmd = Command::new(program);
         cmd.args(args);
 
         if let Some(dir) = cwd {
@@ -36,7 +67,45 @@ impl ShellGit {
         // Prevent git from prompting for credentials
         cmd.env("GIT_TERMINAL_PROMPT", "0");
 
-        cmd.output().map_err(|e| {
+        // Skip optional locks: otherwise status-style commands take
+        // .git/index.lock to write back refreshed stat data. The monitor's
+        // file watcher sees that write and re-queues the repo it just scanned,
+        // and the lock collides with the user's own git commands. Clone,
+        // fetch and pull still take the locks they need.
+        cmd.env("GIT_OPTIONAL_LOCKS", "0");
+
+        if self.background {
+            cmd.env("GIT_TRACE2_EVENT", "0");
+        }
+
+        cmd
+    }
+
+    /// Runs a git command and returns the output.
+    fn run_git(&self, args: &[&str], cwd: Option<&Path>) -> Result<Output, GitError> {
+        self.run_git_with(git_program(), args, cwd)
+    }
+
+    /// Runs `program`, falling back to `git` from `PATH` when the resolved
+    /// program is gone (an Xcode deleted or switched while a long-running
+    /// monitor kept the old path).
+    fn run_git_with(
+        &self,
+        program: &Path,
+        args: &[&str],
+        cwd: Option<&Path>,
+    ) -> Result<Output, GitError> {
+        let output = match self.command_for(program, args, cwd).output() {
+            Err(e) if e.kind() == ErrorKind::NotFound && program != Path::new("git") => {
+                debug!(
+                    program = %program.display(),
+                    "Resolved git is gone; using git from PATH"
+                );
+                self.command_for(Path::new("git"), args, cwd).output()
+            }
+            other => other,
+        };
+        output.map_err(|e| {
             GitError::command_failed(
                 format!("git {}", args.join(" ")),
                 format!("Failed to execute: {}", e),
@@ -66,13 +135,23 @@ impl ShellGit {
             .unwrap_or(false)
     }
 
-    /// Parses the porcelain status output.
-    fn parse_status_output(&self, output: &str, branch_output: &str) -> RepoStatus {
+    /// Parses `git status -b --porcelain` output: branch, ahead and behind
+    /// come from the "## " header line, the counts from the file lines.
+    fn parse_status_output(&self, output: &str) -> RepoStatus {
         let mut staged_count: usize = 0;
         let mut unstaged_count: usize = 0;
         let mut untracked_count: usize = 0;
+        let mut header = "";
 
         for line in output.lines() {
+            // The branch header is not a change. '#' is never a porcelain
+            // status code, so no file line can start with it.
+            if line.starts_with("## ") {
+                if header.is_empty() {
+                    header = line;
+                }
+                continue;
+            }
             if line.len() < 2 {
                 continue;
             }
@@ -94,9 +173,8 @@ impl ShellGit {
         let is_uncommitted = staged_count > 0 || unstaged_count > 0;
         let has_untracked = untracked_count > 0;
 
-        // Parse branch info from `git status -b --porcelain`
         // Format: "## main...origin/main [ahead 1, behind 2]" or "## main"
-        let (branch, ahead, behind) = self.parse_branch_info(branch_output);
+        let (branch, ahead, behind) = self.parse_branch_info(header);
 
         RepoStatus {
             branch,
@@ -379,14 +457,12 @@ impl GitOperations for ShellGit {
     }
 
     fn status(&self, repo_path: &Path) -> Result<RepoStatus, GitError> {
-        // Get status with branch info
-        let branch_output =
-            self.run_git_output(&["status", "-b", "--porcelain"], Some(repo_path))?;
+        // One call yields the branch header and the file lines. The header
+        // comes first, so trimming the output never strips the leading space
+        // of a file line (" M" is unstaged, "M " is staged).
+        let output = self.run_git_output(&["status", "-b", "--porcelain"], Some(repo_path))?;
 
-        // Get just the file status
-        let status_output = self.run_git_output(&["status", "--porcelain"], Some(repo_path))?;
-
-        Ok(self.parse_status_output(&status_output, &branch_output))
+        Ok(self.parse_status_output(&output))
     }
 
     fn is_repo(&self, path: &Path) -> bool {
@@ -558,16 +634,164 @@ impl GitOperations for ShellGit {
         }
     }
 
-    fn list_ignored_files(&self, repo_path: &Path) -> Result<Vec<String>, GitError> {
-        let output = self.run_git_output(
-            &["ls-files", "--others", "--ignored", "--exclude-standard"],
-            Some(repo_path),
+    fn list_ignored_files(
+        &self,
+        repo_path: &Path,
+        skip_dirs: &[String],
+    ) -> Result<Vec<String>, GitError> {
+        // Fully ignored folders come back once as `dir/` instead of every
+        // file inside them (astro: 1,137 entries instead of 102,106).
+        let listing = self.run_git_nul_separated(
+            &[
+                "ls-files",
+                "-z",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+            ],
+            repo_path,
         )?;
-        if output.is_empty() {
-            return Ok(Vec::new());
+        let (mut files, dirs) = split_ignored_entries(&listing, skip_dirs);
+
+        // Look inside the collapsed folders that are not dependency folders,
+        // so a `config/.env` in an ignored `config/` is still found. Usually
+        // one call; thousands of folders would not fit one command line.
+        let specs: Vec<String> = dirs.iter().map(|d| format!(":(literal){d}")).collect();
+        for batch in batch_by_bytes(&specs, PATHSPEC_BATCH_BYTES) {
+            let mut args = vec![
+                "ls-files",
+                "-z",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--",
+            ];
+            args.extend(batch.iter().map(String::as_str));
+            let inside = self.run_git_nul_separated(&args, repo_path)?;
+            files.extend(split_ignored_entries(&inside, skip_dirs).0);
         }
-        Ok(output.lines().map(|l| l.to_string()).collect())
+
+        // An untracked folder holding only ignored files is listed both as
+        // `dir/` and as `dir/file`, so the expansion can repeat a file.
+        let mut seen = HashSet::new();
+        files.retain(|file| seen.insert(file.clone()));
+        Ok(files)
     }
+}
+
+impl ShellGit {
+    /// Runs a `-z` git command and returns stdout untrimmed: with NUL
+    /// separators, trimming could eat a leading space of the first path.
+    fn run_git_nul_separated(&self, args: &[&str], repo_path: &Path) -> Result<String, GitError> {
+        let output = self.run_git(args, Some(repo_path))?;
+        if !output.status.success() {
+            return Err(GitError::command_failed(
+                format!("git {}", args.join(" ")),
+                String::from_utf8_lossy(&output.stderr).to_string(),
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+}
+
+/// Splits `items` into consecutive runs of at most `budget` bytes each,
+/// counting one separator per item. An item larger than the budget gets a run
+/// of its own, so nothing is ever dropped.
+fn batch_by_bytes(items: &[String], budget: usize) -> Vec<&[String]> {
+    let mut batches = Vec::new();
+    let mut start = 0;
+    let mut bytes = 0;
+    for (index, item) in items.iter().enumerate() {
+        let cost = item.len() + 1;
+        if index > start && bytes + cost > budget {
+            batches.push(&items[start..index]);
+            start = index;
+            bytes = 0;
+        }
+        bytes += cost;
+    }
+    if start < items.len() {
+        batches.push(&items[start..]);
+    }
+    batches
+}
+
+/// Splits NUL-separated `ls-files --directory` output into ignored files and
+/// collapsed folders (`dir/`), dropping every entry that lies in, or is, a
+/// folder named in `skip_dirs` (dependency folders such as `node_modules`).
+fn split_ignored_entries(listing: &str, skip_dirs: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    for entry in listing.split('\0').filter(|entry| !entry.is_empty()) {
+        if lies_in_skipped_dir(entry, skip_dirs) {
+            continue;
+        }
+        if entry.ends_with('/') {
+            dirs.push(entry.to_string());
+        } else {
+            files.push(entry.to_string());
+        }
+    }
+    (files, dirs)
+}
+
+/// The git program to run, resolved on first use.
+fn git_program() -> &'static Path {
+    GIT_PROGRAM.get_or_init(|| {
+        let program = choose_git_program(
+            cfg!(target_os = "macos"),
+            find_on_path("git"),
+            std::env::var_os("DEVELOPER_DIR").is_some(),
+            xcrun_find_git,
+        );
+        debug!(program = %program.display(), "Resolved git program");
+        program
+    })
+}
+
+/// Picks the git binary to run.
+///
+/// Only Apple's launcher is replaced: on macOS, when the `git` on `PATH` is
+/// `/usr/bin/git`, the real binary it would start is used directly, which
+/// saves the launcher's lookup on every call (2,000+ calls per monitor scan).
+/// A git the user installed (Homebrew, for example) and a per-shell
+/// `DEVELOPER_DIR` keep working through plain `git`, as does any failure.
+fn choose_git_program(
+    is_macos: bool,
+    path_git: Option<PathBuf>,
+    developer_dir_set: bool,
+    xcrun_git: impl FnOnce() -> Option<PathBuf>,
+) -> PathBuf {
+    let plain = PathBuf::from("git");
+    if !is_macos || developer_dir_set {
+        return plain;
+    }
+    if path_git.as_deref() != Some(Path::new(APPLE_GIT_LAUNCHER)) {
+        return plain;
+    }
+    match xcrun_git() {
+        Some(real) if real.is_file() => real,
+        _ => plain,
+    }
+}
+
+/// The first `name` on `PATH` that is a file.
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Asks Xcode which git binary `/usr/bin/git` would start.
+fn xcrun_find_git() -> Option<PathBuf> {
+    let output = run_with_timeout("/usr/bin/xcrun", &["--find", "git"], XCRUN_TIMEOUT).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let found = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!found.is_empty()).then(|| PathBuf::from(found))
 }
 
 #[cfg(test)]
