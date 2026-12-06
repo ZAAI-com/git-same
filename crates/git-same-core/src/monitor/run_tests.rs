@@ -251,7 +251,11 @@ fn repeated_full_requests_collapse_into_one_due_scan() {
     );
     assert_eq!(next_full_scan, now);
     assert!(pending.is_empty() && explicit.is_empty());
-    assert_eq!(flush.deadline(), None, "a full request queues no flush");
+    assert_eq!(
+        flush,
+        FlushSchedule::default(),
+        "a full request queues no flush"
+    );
 }
 
 #[test]
@@ -277,25 +281,27 @@ fn repo_requests_join_the_flush_as_explicit() {
         next_full_scan, later,
         "a repo request never forces a full scan"
     );
-    assert_eq!(flush.deadline(), Some(now + FS_EVENT_DEBOUNCE));
+    assert_eq!(flush.requested_at, Some(now + FS_EVENT_DEBOUNCE));
+    assert_eq!(flush.quiet_at, None, "a request is not a file change");
 }
 
 #[test]
 fn file_changes_keep_their_trailing_debounce() {
     let now = Instant::now();
     let mut flush = FlushSchedule::default();
-    assert_eq!(flush.deadline(), None);
+    assert_eq!(flush.quiet_at, None);
 
     flush.file_changed(now);
-    assert_eq!(flush.deadline(), Some(now + FS_EVENT_DEBOUNCE));
+    assert_eq!(flush.quiet_at, Some(now + FS_EVENT_DEBOUNCE));
 
     // Each further change in the burst restarts the quiet window.
     let later = now + Duration::from_millis(500);
     flush.file_changed(later);
-    assert_eq!(flush.deadline(), Some(later + FS_EVENT_DEBOUNCE));
+    assert_eq!(flush.quiet_at, Some(later + FS_EVENT_DEBOUNCE));
+    assert_eq!(flush.requested_at, None, "a file change is not a request");
 
     flush.clear();
-    assert_eq!(flush.deadline(), None);
+    assert_eq!(flush, FlushSchedule::default());
 }
 
 #[test]
@@ -309,13 +315,33 @@ fn a_requested_flush_is_never_pushed_back() {
     flush.file_changed(now + Duration::from_millis(500));
     flush.file_changed(now + Duration::from_millis(700));
     flush.requested(now + Duration::from_millis(600));
-    assert_eq!(flush.deadline(), Some(requested));
+    assert_eq!(flush.requested_at, Some(requested));
 
-    // A quiet window that ends first still flushes sooner.
+    // The quiet window keeps its own deadline, so it can still end first.
     let mut flush = FlushSchedule::default();
     flush.file_changed(now);
     flush.requested(now + Duration::from_millis(100));
-    assert_eq!(flush.deadline(), Some(now + FS_EVENT_DEBOUNCE));
+    assert_eq!(flush.quiet_at, Some(now + FS_EVENT_DEBOUNCE));
+    assert_eq!(
+        flush.requested_at,
+        Some(now + Duration::from_millis(100) + FS_EVENT_DEBOUNCE)
+    );
+}
+
+#[test]
+fn an_overdue_requested_flush_takes_one_turn_after_a_full_scan() {
+    let now = Instant::now();
+    let overdue = Some(now - Duration::from_millis(1));
+    let later = Some(now + Duration::from_millis(1));
+
+    // A full scan just ended and a `REFRESH <path>` waited through it.
+    assert!(flush_goes_first(true, overdue, now));
+    assert!(flush_goes_first(true, Some(now), now));
+    // That flush was the last job: the full scan that is due goes first.
+    assert!(!flush_goes_first(false, overdue, now));
+    // Nothing was asked for, or its time has not come yet.
+    assert!(!flush_goes_first(true, None, now));
+    assert!(!flush_goes_first(true, later, now));
 }
 
 /// Serializes the tests that install the global `BEFORE_JOB` hook. These
@@ -328,10 +354,12 @@ static JOB_HOOK_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(())
 #[cfg(unix)]
 const JOB_HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Holds every scan job until the test releases it, and counts jobs.
+/// Holds every scan job until the test releases it, counts jobs, and keeps
+/// their kinds in the order they started.
 #[cfg(unix)]
 struct HeldJobs {
     started: Arc<std::sync::atomic::AtomicUsize>,
+    kinds: Arc<std::sync::Mutex<Vec<&'static str>>>,
     release: std::sync::mpsc::Sender<()>,
 }
 
@@ -342,11 +370,24 @@ impl HeldJobs {
         let (release, released) = std::sync::mpsc::channel::<()>();
         let released = std::sync::Mutex::new(released);
         let counter = started.clone();
-        *BEFORE_JOB.lock().unwrap() = Some(Arc::new(move || {
+        let kinds = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = kinds.clone();
+        *BEFORE_JOB.lock().unwrap() = Some(Arc::new(move |full| {
+            seen.lock()
+                .unwrap()
+                .push(if full { "full" } else { "flush" });
             counter.fetch_add(1, Ordering::SeqCst);
             let _ = released.lock().unwrap().recv_timeout(JOB_HOLD_LIMIT);
         }));
-        Self { started, release }
+        Self {
+            started,
+            kinds,
+            release,
+        }
+    }
+
+    fn kinds(&self) -> Vec<&'static str> {
+        self.kinds.lock().unwrap().clone()
     }
 
     fn started(&self) -> usize {
@@ -490,6 +531,49 @@ async fn a_requested_rescan_runs_while_clients_keep_connecting() {
     );
 
     jobs.release.send(()).unwrap();
+    stop.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), task)
+        .await
+        .expect("monitor must stop promptly")
+        .unwrap()
+        .unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_requested_rescan_runs_between_two_full_scans() {
+    use crate::ipc::Reply;
+    let _serial = JOB_HOOK_LOCK.lock().await;
+    let jobs = HeldJobs::install();
+    let (dir, client, stop, task) = start_monitor().await;
+    let quick = std::time::Duration::from_millis(500);
+    let ok = Reply::Answered("OK\n".into());
+
+    // A full scan, held open.
+    assert_eq!(client.request("REFRESH_ALL", quick).await.unwrap(), ok);
+    jobs.wait_for(1).await;
+
+    // While it runs: one repo is asked for, and another full scan.
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let refresh = format!("REFRESH {}", repo.display());
+    assert_eq!(client.request(&refresh, quick).await.unwrap(), ok);
+    assert_eq!(client.request("REFRESH_ALL", quick).await.unwrap(), ok);
+
+    // The request for the repo is overdue by the time the scan ends, and the
+    // follow-up full scan is due as well. The repo goes first (the rule
+    // itself is `flush_goes_first`; this is the order end to end).
+    tokio::time::sleep(FS_EVENT_DEBOUNCE * 2).await;
+    jobs.release.send(()).unwrap();
+    jobs.wait_for(2).await;
+    assert_eq!(jobs.kinds(), ["full", "flush"]);
+
+    // The full scan is not lost: it runs right after.
+    jobs.release.send(()).unwrap();
+    jobs.wait_for(3).await;
+    assert_eq!(jobs.kinds(), ["full", "flush", "full"]);
+    jobs.release.send(()).unwrap();
+
     stop.send(()).unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(2), task)
         .await

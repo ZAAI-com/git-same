@@ -66,7 +66,9 @@ const FAR_FUTURE: Duration = Duration::from_secs(86_400 * 365 * 30);
 /// whenever any other branch fires (a socket connection, a reload), so a
 /// steady trickle of clients could hold a queued `REFRESH <path>` back until
 /// the next full scan. File changes keep their trailing-edge debounce (each
-/// one moves `quiet_at`); a client request is never pushed back.
+/// one moves `quiet_at`); a client request is never pushed back. The loop
+/// polls the two separately, whichever is due first flushes everything
+/// pending.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct FlushSchedule {
     /// `FS_EVENT_DEBOUNCE` after the latest file change.
@@ -85,14 +87,6 @@ impl FlushSchedule {
     fn requested(&mut self, now: Instant) {
         let at = deadline_after(now, FS_EVENT_DEBOUNCE);
         self.requested_at = Some(self.requested_at.map_or(at, |current| current.min(at)));
-    }
-
-    /// When to flush, or `None` while nothing is pending.
-    fn deadline(&self) -> Option<Instant> {
-        match (self.quiet_at, self.requested_at) {
-            (Some(quiet), Some(requested)) => Some(quiet.min(requested)),
-            (quiet, requested) => quiet.or(requested),
-        }
     }
 
     /// The pending repos were handed to a flush.
@@ -357,6 +351,8 @@ where
     let mut job_is_full = false;
     // A `REFRESH_ALL` that arrived while a full scan ran: scan again once it ends.
     let mut rerun_full = false;
+    // Whether the job that ended last was a full scan.
+    let mut last_job_full = false;
     // Set on shutdown so a running scan stops before its next repo.
     let cancel = Arc::new(AtomicBool::new(false));
 
@@ -364,9 +360,14 @@ where
 
     loop {
         let idle = job.is_none();
-        let flush_at = flush.deadline();
+        let FlushSchedule {
+            quiet_at,
+            requested_at,
+        } = flush;
         let mut config_changed = false;
         let mut rescanned = false;
+        let mut flush_due = false;
+        let flush_first = flush_goes_first(last_job_full, requested_at, Instant::now());
 
         tokio::select! {
             // Polled in this order. Shutdown and accept only become ready on a
@@ -394,6 +395,7 @@ where
             joined = wait_for_job(&mut job), if !idle => {
                 job = None;
                 let was_full = std::mem::take(&mut job_is_full);
+                last_job_full = was_full;
                 match joined {
                     Ok(JobOutcome::Full { result, took }) => {
                         match result {
@@ -447,7 +449,7 @@ where
             Some(()) = reload_rx.recv() => {
                 config_changed = true;
             },
-            _ = tokio::time::sleep_until(next_full_scan), if idle => {
+            _ = tokio::time::sleep_until(next_full_scan), if idle && !flush_first => {
                 debug!("Safety-net full scan");
                 config_changed = live.reload_if_changed();
                 let config = live.snapshot();
@@ -456,7 +458,7 @@ where
                 let cancel = cancel.clone();
                 job_is_full = true;
                 job = Some(tokio::task::spawn_blocking(move || {
-                    before_job_hook();
+                    before_job_hook(true);
                     let git = ShellGit::background();
                     let started = std::time::Instant::now();
                     let result = RepoScanService::new(&git, &config)
@@ -467,53 +469,67 @@ where
                     JobOutcome::Full { result, took: started.elapsed() }
                 }));
             },
-            // A flush that is due goes ahead of the file events: a build that
-            // keeps this queue non-empty would otherwise hold back a queued
-            // `REFRESH <path>` for as long as it writes. The file debounce
-            // keeps its meaning, since `quiet_at` is only due once no event
-            // was read for the whole window.
+            // A `REFRESH <path>` that is due goes ahead of the file events:
+            // a build that keeps that queue non-empty would otherwise hold it
+            // back for as long as it writes.
             //
-            // The expression is built even while the branch is disabled, so
-            // it needs a value when nothing is pending.
-            _ = tokio::time::sleep_until(flush_at.unwrap_or(next_full_scan)),
-                if flush_at.is_some() && idle =>
+            // The expression of a timer is built even while its branch is
+            // disabled, so it needs a value when nothing is pending.
+            _ = tokio::time::sleep_until(requested_at.unwrap_or(next_full_scan)),
+                if requested_at.is_some() && idle =>
             {
-                flush.clear();
-                let config = live.snapshot();
-                let owner_types = owner_types.clone();
-                let ambient_upgrades = ambient_upgrades.clone();
-                let cancel = cancel.clone();
-                let repos = wanted_rescans(
-                    &status,
-                    &ambient_upgrades,
-                    std::mem::take(&mut pending),
-                    &explicit,
-                );
-                let requested = std::mem::take(&mut explicit);
-                if !repos.is_empty() {
-                    let mut snapshot = status.clone();
-                    job = Some(tokio::task::spawn_blocking(move || {
-                        before_job_hook();
-                        let git = ShellGit::background();
-                        let service = RepoScanService::new(&git, &config)
-                            .with_owner_types(owner_types)
-                            .with_ambient_upgrades(ambient_upgrades.clone())
-                            .with_cancel(cancel);
-                        let changed = rescan_pending(
-                            &service,
-                            &mut snapshot,
-                            &ambient_upgrades,
-                            repos,
-                            &requested,
-                        );
-                        JobOutcome::Flush { status: snapshot, changed }
-                    }));
-                }
+                flush_due = true;
             },
             Some(repo_path) = fs_rx.recv() => {
                 pending.insert(repo_path);
                 flush.file_changed(Instant::now());
             },
+            // The quiet window comes after the file events: one that is
+            // still queued belongs to the burst and moves the window.
+            _ = tokio::time::sleep_until(quiet_at.unwrap_or(next_full_scan)),
+                if quiet_at.is_some() && idle =>
+            {
+                flush_due = true;
+            },
+        }
+
+        // Rescan what is pending. Outside the select, since both deadlines
+        // end here.
+        if flush_due {
+            flush.clear();
+            let config = live.snapshot();
+            let owner_types = owner_types.clone();
+            let ambient_upgrades = ambient_upgrades.clone();
+            let cancel = cancel.clone();
+            let repos = wanted_rescans(
+                &status,
+                &ambient_upgrades,
+                std::mem::take(&mut pending),
+                &explicit,
+            );
+            let requested = std::mem::take(&mut explicit);
+            if !repos.is_empty() {
+                let mut snapshot = status.clone();
+                job = Some(tokio::task::spawn_blocking(move || {
+                    before_job_hook(false);
+                    let git = ShellGit::background();
+                    let service = RepoScanService::new(&git, &config)
+                        .with_owner_types(owner_types)
+                        .with_ambient_upgrades(ambient_upgrades.clone())
+                        .with_cancel(cancel);
+                    let changed = rescan_pending(
+                        &service,
+                        &mut snapshot,
+                        &ambient_upgrades,
+                        repos,
+                        &requested,
+                    );
+                    JobOutcome::Flush {
+                        status: snapshot,
+                        changed,
+                    }
+                }));
+            }
         }
 
         // A reload can change the configured roots, and a full scan can find
@@ -551,6 +567,18 @@ where
 
     drop(watcher);
     Ok(())
+}
+
+/// Whether a `REFRESH <path>` flush takes the turn ahead of a full scan that
+/// is due as well: only right after a full scan, and only once the request is
+/// overdue.
+///
+/// A `REFRESH_ALL` during a full scan makes the next one due at once, so a
+/// client that keeps sending them would otherwise hold a requested repo back
+/// for as long as it does. After that one flush the full scan goes first
+/// again, so neither kind can starve the other.
+fn flush_goes_first(last_job_full: bool, requested_at: Option<Instant>, now: Instant) -> bool {
+    last_job_full && requested_at.is_some_and(|at| at <= now)
 }
 
 /// Delay from the end of one full scan to the start of the next: the
@@ -761,21 +789,25 @@ fn rescan_pending(
     any_changed
 }
 
+/// What tests install in [`BEFORE_JOB`]. It is told whether the job is a
+/// full scan.
+#[cfg(test)]
+type JobHook = Arc<dyn Fn(bool) + Send + Sync>;
+
 /// Test hook run at the start of every scan job, so tests can hold a job open.
 #[cfg(test)]
-static BEFORE_JOB: std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>> =
-    std::sync::Mutex::new(None);
+static BEFORE_JOB: std::sync::Mutex<Option<JobHook>> = std::sync::Mutex::new(None);
 
 #[cfg(test)]
-fn before_job_hook() {
+fn before_job_hook(full: bool) {
     let hook = BEFORE_JOB.lock().unwrap().clone();
     if let Some(hook) = hook {
-        hook();
+        hook(full);
     }
 }
 
 #[cfg(not(test))]
-fn before_job_hook() {}
+fn before_job_hook(_full: bool) {}
 
 /// Idempotently repaint the Git-Same folder icon on every workspace root in
 /// `status`. Skips roots whose `Icon\r` file is already present (the normal
