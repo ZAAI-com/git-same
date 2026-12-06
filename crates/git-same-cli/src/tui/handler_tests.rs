@@ -319,14 +319,24 @@ async fn operation_complete_starts_one_guarded_status_refresh() {
     handle_event(&mut app, AppEvent::Tick, &tx).await;
     assert_eq!(app.tick_count, tick_before.wrapping_add(1));
 
-    let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
-        .await
-        .expect("post-sync status scan should complete promptly")
-        .expect("backend event");
-    assert!(matches!(
-        event,
-        AppEvent::Backend(BackendMessage::StatusResults(_))
-    ));
+    // Two answers are on their way, in either order: the status scan, and the
+    // `last_synced` stamp, which fails because this workspace cannot be read.
+    let mut status_scans = 0;
+    let mut failed_stamps = 0;
+    for _ in 0..2 {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
+            .await
+            .expect("post-sync status scan and stamp should complete promptly")
+            .expect("backend event");
+        match event {
+            AppEvent::Backend(BackendMessage::StatusResults(_)) => status_scans += 1,
+            AppEvent::Backend(BackendMessage::LastSyncedStamped { result: Err(_), .. }) => {
+                failed_stamps += 1
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    assert_eq!((status_scans, failed_stamps), (1, 1));
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv())
             .await
@@ -604,12 +614,30 @@ async fn sync_completion_keeps_an_org_edit_made_while_the_sync_ran() {
     // Another process adds an org while the sync runs.
     WorkspaceStore::update(&root, |ws| ws.orgs.push("acme-labs".to_string())).unwrap();
 
-    let (tx, _rx) = unbounded_channel();
+    let (tx, mut rx) = unbounded_channel();
     handle_backend_message(
         &mut app,
         BackendMessage::OperationComplete(OpSummary::new()),
         &tx,
     );
+
+    // Shown at once: the handler does not wait for the config lock.
+    let shown = app.active_workspace.as_ref().unwrap().last_synced.clone();
+    assert!(shown.is_some());
+    assert_eq!(app.workspaces[0].last_synced, shown);
+
+    // The write runs in the background and answers with what it saved.
+    let stamped = loop {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .expect("the stamp reports back")
+            .expect("backend event");
+        if let AppEvent::Backend(message @ BackendMessage::LastSyncedStamped { .. }) = event {
+            break message;
+        }
+    };
+    handle_backend_message(&mut app, stamped, &tx);
+    assert!(app.error_message.is_none());
 
     let saved = WorkspaceStore::load(&root).unwrap();
     assert_eq!(
@@ -617,7 +645,7 @@ async fn sync_completion_keeps_an_org_edit_made_while_the_sync_ran() {
         vec!["acme", "acme-labs"],
         "the finished sync must not undo the edit"
     );
-    assert!(saved.last_synced.is_some());
+    assert_eq!(saved.last_synced, shown);
     let active = app.active_workspace.as_ref().unwrap();
     assert_eq!(
         active.orgs, saved.orgs,
@@ -625,6 +653,81 @@ async fn sync_completion_keeps_an_org_edit_made_while_the_sync_ran() {
     );
     assert_eq!(active.last_synced, saved.last_synced);
     assert_eq!(app.workspaces[0].orgs, saved.orgs);
+}
+
+#[test]
+fn a_failed_last_synced_stamp_is_reported() {
+    let (mut app, ws) = app_with_active_workspace(&["acme"]);
+    let (tx, _rx) = unbounded_channel();
+
+    handle_backend_message(
+        &mut app,
+        BackendMessage::LastSyncedStamped {
+            root: ws.root_path.clone(),
+            result: Err("the configuration is busy".to_string()),
+        },
+        &tx,
+    );
+
+    assert_eq!(
+        app.error_message.as_deref(),
+        Some("Could not record the last sync: the configuration is busy")
+    );
+    assert_eq!(app.active_workspace.as_ref().unwrap().orgs, vec!["acme"]);
+}
+
+#[test]
+fn a_stamp_that_comes_back_with_other_orgs_drops_what_the_sync_discovered() {
+    let (mut app, ws) = app_with_active_workspace(&["kept", "removed"]);
+    let (tx, _rx) = unbounded_channel();
+    let stamped = |saved: &WorkspaceConfig| BackendMessage::LastSyncedStamped {
+        root: saved.root_path.clone(),
+        result: Ok(Box::new(saved.clone())),
+    };
+
+    // Only the timestamp is new: what was discovered stays.
+    let mut saved = ws.clone();
+    saved.last_synced = Some("2026-12-06T10:03:00+00:00".to_string());
+    handle_backend_message(&mut app, stamped(&saved), &tx);
+    assert_eq!(app.orgs, vec!["kept", "removed"]);
+    assert!(app.last_status_scan.is_some());
+
+    // Another process removed an org while the sync ran.
+    saved.orgs = vec!["kept".to_string()];
+    handle_backend_message(&mut app, stamped(&saved), &tx);
+    assert_eq!(app.active_workspace.as_ref().unwrap().orgs, vec!["kept"]);
+    assert!(app.orgs.is_empty(), "the removed org must not linger");
+    assert!(app.last_status_scan.is_none(), "forces a fresh status scan");
+}
+
+#[test]
+fn a_last_synced_stamp_is_adopted_by_its_own_workspace_only() {
+    let (mut app, active) = app_with_active_workspace(&["acme"]);
+    let mut other = WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/other-ws"));
+    other.orgs = vec!["elsewhere".to_string()];
+    app.workspaces.push(other.clone());
+    let (tx, _rx) = unbounded_channel();
+
+    // The user moved on to another workspace before the stamp was back.
+    let mut saved = other.clone();
+    saved.orgs.push("added-on-disk".to_string());
+    saved.last_synced = Some("2026-12-06T10:03:00+00:00".to_string());
+    handle_backend_message(
+        &mut app,
+        BackendMessage::LastSyncedStamped {
+            root: other.root_path.clone(),
+            result: Ok(Box::new(saved.clone())),
+        },
+        &tx,
+    );
+
+    assert_eq!(app.workspaces[1].orgs, saved.orgs);
+    assert_eq!(app.workspaces[1].last_synced, saved.last_synced);
+    let still_active = app.active_workspace.as_ref().unwrap();
+    assert_eq!(still_active.root_path, active.root_path);
+    assert_eq!(still_active.orgs, vec!["acme"]);
+    assert!(still_active.last_synced.is_none());
+    assert_eq!(app.workspaces[0].orgs, vec!["acme"]);
 }
 
 fn auth_ok() -> Result<git_same_core::setup::SetupAuthResult, String> {

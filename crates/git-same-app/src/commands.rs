@@ -677,10 +677,20 @@ pub async fn start_sync(
     }
 
     // Stamp the workspace as it is on disk now: the copy this sync started
-    // with would undo a Workspace screen save made while it ran.
+    // with would undo a Workspace screen save made while it ran. The sync is
+    // done at this point, so a stamp that fails (a busy config lock, a
+    // workspace removed meanwhile) is logged and does not fail it. Blocking:
+    // the write waits for the config lock.
     let finished_at = chrono::Utc::now().to_rfc3339();
-    WorkspaceManager::stamp_last_synced(&workspace.root_path, &finished_at)
-        .map_err(error_string)?;
+    let root = workspace.root_path.clone();
+    let stamped = tokio::task::spawn_blocking(move || {
+        WorkspaceManager::stamp_last_synced(&root, &finished_at).map_err(error_string)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("Stamp task failed: {e}")));
+    if let Err(error) = stamped {
+        tracing::warn!(%error, "Sync finished, but last_synced could not be recorded");
+    }
     read_status_snapshot_with(&ipc.0).map_err(error_string)
 }
 

@@ -77,3 +77,33 @@ fn right_arrow_cycles_finished_filter() {
 
     assert_eq!(app.log_filter, LogFilter::Updated);
 }
+
+fn render_output(app: &App) -> String {
+    let backend = ratatui::backend::TestBackend::new(140, 40);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| render(app, frame)).unwrap();
+
+    let buffer = terminal.backend().buffer();
+    let mut text = String::new();
+    for y in 0..buffer.area.height {
+        for x in 0..buffer.area.width {
+            text.push_str(buffer[(x, y)].symbol());
+        }
+        text.push('\n');
+    }
+    text
+}
+
+#[test]
+fn render_shows_an_error_in_place_of_the_action_hints() {
+    let mut app = build_app();
+    let output = render_output(&app);
+    assert!(output.contains("Start Sync"));
+    assert!(!output.contains("Error:"));
+
+    // What a `last_synced` stamp that could not be written leaves behind.
+    app.error_message = Some("Could not record the last sync: busy".to_string());
+    let output = render_output(&app);
+    assert!(output.contains("Error: Could not record the last sync: busy"));
+    assert!(!output.contains("Start Sync"));
+}

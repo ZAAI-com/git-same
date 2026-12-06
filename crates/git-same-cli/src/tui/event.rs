@@ -6,6 +6,7 @@ use tokio::sync::mpsc;
 use tracing::warn;
 
 use crate::setup::state::OrgEntry;
+use git_same_core::config::WorkspaceConfig;
 use git_same_core::setup::SetupAuthResult;
 use git_same_core::types::{OpSummary, OwnedRepo, RepoEntry};
 use std::path::PathBuf;
@@ -47,6 +48,13 @@ pub enum BackendMessage {
     SetupAuthFinished {
         request: u64,
         result: Result<SetupAuthResult, String>,
+    },
+    /// The `last_synced` stamp of a finished sync was written, or failed.
+    /// `Ok` carries the workspace as it is on disk now (boxed: it is far
+    /// larger than any other message).
+    LastSyncedStamped {
+        root: PathBuf,
+        result: Result<Box<WorkspaceConfig>, String>,
     },
     /// The authentication started by `[e]` (edit organizations) finished for
     /// the workspace at `root`.

@@ -2,11 +2,11 @@
 //!
 //! Provides channel-based progress adapters and spawn functions for operations.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
 
-use git_same_core::config::{Config, WorkspaceConfig, WorkspaceProvider};
+use git_same_core::config::{Config, WorkspaceConfig, WorkspaceManager, WorkspaceProvider};
 use git_same_core::git::{FetchResult, GitOperations, PullResult, ShellGit};
 use git_same_core::operations::clone::CloneProgress;
 use git_same_core::operations::sync::SyncProgress;
@@ -313,6 +313,21 @@ pub fn spawn_setup_auth(
         let result = authenticate(ws_provider).await;
         let _ = tx.send(AppEvent::Backend(BackendMessage::SetupAuthFinished {
             request,
+            result,
+        }));
+    });
+}
+
+/// Record a finished sync in the workspace config without blocking the TUI
+/// event loop: the write waits for the config lock, which a monitor command
+/// can hold for seconds.
+pub fn spawn_last_synced_stamp(root: PathBuf, at: String, tx: UnboundedSender<AppEvent>) {
+    tokio::task::spawn_blocking(move || {
+        let result = WorkspaceManager::stamp_last_synced(&root, &at)
+            .map(Box::new)
+            .map_err(|e| e.to_string());
+        let _ = tx.send(AppEvent::Backend(BackendMessage::LastSyncedStamped {
+            root,
             result,
         }));
     });

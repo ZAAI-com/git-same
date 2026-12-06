@@ -322,6 +322,43 @@ fn adopt_created_workspaces(app: &mut App, workspaces: Vec<WorkspaceConfig>) {
     }
 }
 
+/// Take over a workspace as the `last_synced` stamp left it on disk.
+///
+/// The copies held here are as old as this session, and what was saved
+/// includes an edit another process made while the sync ran. When that edit
+/// changed what a sync discovers (an org was removed, say), the repos this
+/// sync found belong to the old selection and are dropped, as after an org
+/// edit made here.
+fn adopt_stamped_workspace(app: &mut App, root: &std::path::Path, saved: WorkspaceConfig) {
+    if let Some(entry) = app.workspaces.iter_mut().find(|w| w.root_path == root) {
+        *entry = saved.clone();
+    }
+    let Some(active) = app
+        .active_workspace
+        .as_mut()
+        .filter(|active| active.root_path == root)
+    else {
+        return;
+    };
+    let rediscover = !discovers_the_same(active, &saved);
+    *active = saved;
+    if rediscover {
+        app.reset_discovered_data();
+    }
+}
+
+/// Whether two copies of a workspace config make a sync discover the same
+/// repos: the same orgs, repo lists and filters.
+fn discovers_the_same(a: &WorkspaceConfig, b: &WorkspaceConfig) -> bool {
+    a.orgs == b.orgs
+        && a.include_repos == b.include_repos
+        && a.exclude_repos == b.exclude_repos
+        && a.filters.include_archived == b.filters.include_archived
+        && a.filters.include_forks == b.filters.include_forks
+        && a.filters.orgs == b.filters.orgs
+        && a.filters.exclude_repos == b.filters.exclude_repos
+}
+
 /// Reload workspaces after an org edit and return to the Workspaces screen.
 fn finish_org_edit(app: &mut App, root: &std::path::Path) {
     match WorkspaceManager::list() {
@@ -440,6 +477,12 @@ fn handle_backend_message(
                 crate::setup::handler::apply_auth_result(setup, request, result);
             }
         }
+        BackendMessage::LastSyncedStamped { root, result } => match result {
+            Ok(saved) => adopt_stamped_workspace(app, &root, *saved),
+            Err(e) => {
+                app.error_message = Some(format!("Could not record the last sync: {}", e));
+            }
+        },
         BackendMessage::OrgEditAuth {
             request,
             root,
@@ -631,20 +674,22 @@ fn handle_backend_message(
             if op == Operation::Sync {
                 let now = chrono::Utc::now().to_rfc3339();
                 if let Some(ref mut ws) = app.active_workspace {
-                    // Stamp the workspace as it is on disk now and take that
-                    // over: the copy held here is as old as this session, and
-                    // saving it would undo an edit another process made.
-                    match WorkspaceManager::stamp_last_synced(&ws.root_path, &now) {
-                        Ok(saved) => *ws = saved,
-                        Err(_) => ws.last_synced = Some(now.clone()),
-                    }
+                    // Shown at once. The write to disk waits for the config
+                    // lock, so it runs in the background and answers with
+                    // `BackendMessage::LastSyncedStamped`.
+                    ws.last_synced = Some(now.clone());
                     if let Some(entry) = app
                         .workspaces
                         .iter_mut()
                         .find(|w| w.root_path == ws.root_path)
                     {
-                        *entry = ws.clone();
+                        entry.last_synced = Some(now.clone());
                     }
+                    super::backend::spawn_last_synced_stamp(
+                        ws.root_path.clone(),
+                        now.clone(),
+                        backend_tx.clone(),
+                    );
                 }
 
                 // Save to sync history

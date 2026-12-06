@@ -113,7 +113,8 @@ pub async fn handle_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSend
                 let new_default = Some(ws_path);
                 let tx = backend_tx.clone();
                 let default_clone = new_default.clone();
-                tokio::spawn(async move {
+                // Blocking: the write waits for the config lock.
+                tokio::task::spawn_blocking(move || {
                     let saved = with_config_lock(|| {
                         Config::save_default_workspace(default_clone.as_deref())
                     });
