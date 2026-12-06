@@ -1,0 +1,23 @@
+crates/git-same-core/src/cache/discovery_tests.rs
+  s_1d726f93ac8495::t_68778f5e2a9968 283-295
+crates/git-same-core/src/workflows/sync_workspace.rs
+  s_1d726f93ac8495::t_68778f5e2a9968 139-147
+crates/git-same-core/src/cache/discovery.rs
+  s_1d726f93ac8495::t_68778f5e2a9968 137-148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "37db4b82469eb2831730bc06886e990f0bf4dd05",
+  "prompts": {},
+  "sessions": {
+    "s_1d726f93ac8495": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18b103f2-79bc-429c-b190-ca68c9168738",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
