@@ -256,6 +256,13 @@ jobs:
           HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # Homebrew 7 refuses to load casks from an untrusted tap. Trusted here
+          # by name, not only in verify-tap.sh: this file comes from the
+          # dispatched branch, the script from the tag, and tags cut before
+          # the script learned to trust its tap must still verify.
+          if brew trust --help >/dev/null 2>&1; then
+            brew trust --tap local/git-same-verify
+          fi
           bash toolkit/homebrew/verify-tap.sh \
             --cask cask.rb \
             --formula-cli formula-cli.rb

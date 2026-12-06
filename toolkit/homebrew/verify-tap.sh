@@ -56,9 +56,19 @@ fi
 TAP_NAME="local/git-same-verify"
 TAP_PATH="$(brew --repository)/Library/Taps/local/homebrew-git-same-verify"
 
+# Homebrew 7 refuses to load a cask or formula from a tap that is not
+# trusted. Older versions have no `brew trust` and load any tap.
+CAN_TRUST=0
+if brew trust --help >/dev/null 2>&1; then
+    CAN_TRUST=1
+fi
+
 cleanup() {
     if [ -d "$TAP_PATH" ]; then
         brew untap "$TAP_NAME" >/dev/null 2>&1 || rm -rf "$TAP_PATH"
+    fi
+    if [ "$CAN_TRUST" -eq 1 ]; then
+        brew untrust --tap "$TAP_NAME" >/dev/null 2>&1 || true
     fi
 }
 trap cleanup EXIT
@@ -71,6 +81,10 @@ cp "$CASK"         "$TAP_PATH/Casks/git-same.rb"
 # brew tap-new normally requires a git repo; we mimic enough for tap commands
 # to work by initializing one.
 ( cd "$TAP_PATH" && git init -q && git add . && git -c user.email=verify@local -c user.name=verify commit -q -m init )
+
+if [ "$CAN_TRUST" -eq 1 ]; then
+    brew trust --tap "$TAP_NAME" >/dev/null
+fi
 
 echo "==> brew style (cask + formula)"
 brew style "$TAP_PATH"

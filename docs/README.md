@@ -39,14 +39,18 @@ One command discovers every repo across your GitHub orgs and mirrors them locall
 **macOS** (signed + notarized cask):
 
 ```bash
+brew trust zaai-com/tap
 brew install --cask zaai-com/tap/git-same
 ```
 
 **Linux and headless macOS** (formula):
 
 ```bash
+brew trust zaai-com/tap
 brew install zaai-com/tap/git-same-cli
 ```
+
+> Homebrew 7 loads casks and formulae from a third-party tap only after `brew trust`. Trusting once is enough for both. Older Homebrew versions have no `brew trust` and need no extra step.
 
 > The macOS cask ships the Tauri GUI app, Finder badges, monitor LaunchAgent, and CLI aliases. `brew upgrade --cask git-same` keeps the app and command-line tools current together.
 
