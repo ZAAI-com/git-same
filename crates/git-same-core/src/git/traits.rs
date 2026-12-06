@@ -227,6 +227,8 @@ pub trait GitOperations: Send + Sync {
     /// Returns file paths relative to the repository root. Nothing inside a
     /// folder whose name is in `skip_dirs` is listed (dependency folders
     /// such as `node_modules`: slow to list and never the user's secrets).
+    /// The names are folder names: a file is never dropped for its own name
+    /// (see [`lies_in_skipped_dir`]).
     ///
     /// # Arguments
     /// * `repo_path` - Path to the local repository
@@ -236,6 +238,23 @@ pub trait GitOperations: Send + Sync {
         repo_path: &Path,
         skip_dirs: &[String],
     ) -> Result<Vec<String>, GitError>;
+}
+
+/// Whether a repo-relative `ls-files` entry lies in, or is, a folder named in
+/// `skip_dirs`.
+///
+/// A folder entry ends in `/` and is matched on every component. A file is
+/// matched on its parent folders only, so `skip_dirs = [".env"]` drops
+/// `.env/` and `.env/token` but keeps the file `config/.env`.
+pub(crate) fn lies_in_skipped_dir(entry: &str, skip_dirs: &[String]) -> bool {
+    let folders = match entry.strip_suffix('/') {
+        Some(dir) => dir,
+        None => entry.rsplit_once('/').map_or("", |(parent, _file)| parent),
+    };
+    folders
+        .split('/')
+        .filter(|component| !component.is_empty())
+        .any(|component| skip_dirs.iter().any(|skip| skip == component))
 }
 
 /// A mock implementation of GitOperations for testing.
@@ -525,16 +544,20 @@ pub mod mock {
         fn list_ignored_files(
             &self,
             repo_path: &Path,
-            _skip_dirs: &[String],
+            skip_dirs: &[String],
         ) -> Result<Vec<String>, GitError> {
             let path = repo_path.to_string_lossy().to_string();
             self.log.lock().unwrap().ignored_listings.push(path.clone());
-            Ok(self
+            let files = self
                 .config
                 .ignored_files
                 .get(&path)
                 .cloned()
-                .unwrap_or_default())
+                .unwrap_or_default();
+            Ok(files
+                .into_iter()
+                .filter(|file| !lies_in_skipped_dir(file, skip_dirs))
+                .collect())
         }
     }
 }

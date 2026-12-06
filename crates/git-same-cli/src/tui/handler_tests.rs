@@ -485,3 +485,47 @@ fn operation_complete_from_discovering_keeps_its_own_operation() {
         "a Status completion must not stamp last_synced"
     );
 }
+
+fn app_with_active_workspace(orgs: &[&str]) -> (App, WorkspaceConfig) {
+    let mut ws = WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/test-ws"));
+    ws.orgs = orgs.iter().map(|org| org.to_string()).collect();
+    let mut app = App::new(Config::default(), vec![ws.clone()], false);
+    app.active_workspace = Some(ws.clone());
+    // Stand-ins for what a sync and a status scan left behind.
+    app.orgs = ws.orgs.clone();
+    app.last_status_scan = Some(std::time::Instant::now());
+    (app, ws)
+}
+
+#[test]
+fn org_edit_of_the_active_workspace_drops_data_from_the_old_orgs() {
+    let (mut app, ws) = app_with_active_workspace(&["kept", "removed"]);
+    let mut edited = ws.clone();
+    edited.orgs = vec!["kept".to_string()];
+
+    apply_org_edit(&mut app, vec![edited], &ws.root_path);
+
+    assert_eq!(app.active_workspace.as_ref().unwrap().orgs, vec!["kept"]);
+    assert_eq!(app.workspaces[0].orgs, vec!["kept"]);
+    assert!(app.orgs.is_empty(), "the removed org must not linger");
+    assert!(app.last_status_scan.is_none(), "forces a fresh status scan");
+}
+
+#[test]
+fn org_edit_keeps_dashboard_data_when_the_active_orgs_did_not_change() {
+    // Saved without changes.
+    let (mut app, ws) = app_with_active_workspace(&["kept"]);
+    apply_org_edit(&mut app, vec![ws.clone()], &ws.root_path);
+    assert_eq!(app.orgs, vec!["kept"]);
+    assert!(app.last_status_scan.is_some());
+
+    // Another workspace was edited.
+    let mut other = WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/other-ws"));
+    other.orgs = vec!["elsewhere".to_string()];
+    let other_root = other.root_path.clone();
+    apply_org_edit(&mut app, vec![ws.clone(), other], &other_root);
+    assert_eq!(app.workspaces.len(), 2);
+    assert_eq!(app.active_workspace.as_ref().unwrap().orgs, vec!["kept"]);
+    assert_eq!(app.orgs, vec!["kept"]);
+    assert!(app.last_status_scan.is_some());
+}

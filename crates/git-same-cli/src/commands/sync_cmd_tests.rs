@@ -163,6 +163,18 @@ mod summary {
     }
 
     #[test]
+    fn failed_repos_name_only_the_failures() {
+        // What -q still reports on stderr: no skips, no decoration.
+        assert_eq!(
+            failed_repos(&outcome()),
+            vec![
+                "org/gone: fatal: repository not found",
+                "org/c: error: timeout",
+            ]
+        );
+    }
+
+    #[test]
     fn failure_lines_are_empty_when_everything_succeeded() {
         let ok = SyncExecutionOutcome::from_phases(
             None,
@@ -172,6 +184,7 @@ mod summary {
             )),
         );
         assert!(failure_lines(&ok, &[]).is_empty());
+        assert!(failed_repos(&ok).is_empty());
     }
 
     #[test]

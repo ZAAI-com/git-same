@@ -355,15 +355,12 @@ pub fn save_workspace(input: WorkspaceInput) -> Result<WorkspaceDetailDto, Strin
     // `save`/`delete` update the global registry, so both take the lock.
     with_config_lock(|| WorkspaceManager::save(&workspace)).map_err(error_string)?;
 
-    // The discovery cache holds only repos found under the previous orgs, so a
-    // sync that reused it would never clone a newly added org. A new workspace
-    // clears too: a re-added root may still hold an old cache.
-    let orgs_unchanged = previous
-        .as_ref()
-        .is_some_and(|previous| previous.orgs == workspace.orgs);
-    if !orgs_unchanged {
-        invalidate_workspace_cache(&workspace.root_path);
-    }
+    // The discovery cache holds the repos found under the previous provider,
+    // orgs and filters, so a sync that reused it would miss a newly added org
+    // or newly included forks. Every save clears it: comparing each discovery
+    // input would be easy to leave incomplete, and a save only costs the next
+    // sync one discovery. A new or moved root may also hold an old cache.
+    invalidate_workspace_cache(&workspace.root_path);
 
     if let Some(previous) = previous {
         if !same_path(&previous.root_path, &workspace.root_path) {

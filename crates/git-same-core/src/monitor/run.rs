@@ -60,6 +60,47 @@ const FULL_SCAN_REST_FACTOR: u32 = 4;
 /// 30-year horizon tokio uses).
 const FAR_FUTURE: Duration = Duration::from_secs(86_400 * 365 * 30);
 
+/// When the pending repos are rescanned.
+///
+/// Deadlines, not a sleep rebuilt on every loop turn: such a sleep restarts
+/// whenever any other branch fires (a socket connection, a reload), so a
+/// steady trickle of clients could hold a queued `REFRESH <path>` back until
+/// the next full scan. File changes keep their trailing-edge debounce (each
+/// one moves `quiet_at`); a client request is never pushed back.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct FlushSchedule {
+    /// `FS_EVENT_DEBOUNCE` after the latest file change.
+    quiet_at: Option<Instant>,
+    /// `FS_EVENT_DEBOUNCE` after the earliest `REFRESH <path>` not yet flushed.
+    requested_at: Option<Instant>,
+}
+
+impl FlushSchedule {
+    /// A file changed: wait for the burst to go quiet again.
+    fn file_changed(&mut self, now: Instant) {
+        self.quiet_at = Some(deadline_after(now, FS_EVENT_DEBOUNCE));
+    }
+
+    /// A client named a repo: flush within the window, whatever else happens.
+    fn requested(&mut self, now: Instant) {
+        let at = deadline_after(now, FS_EVENT_DEBOUNCE);
+        self.requested_at = Some(self.requested_at.map_or(at, |current| current.min(at)));
+    }
+
+    /// When to flush, or `None` while nothing is pending.
+    fn deadline(&self) -> Option<Instant> {
+        match (self.quiet_at, self.requested_at) {
+            (Some(quiet), Some(requested)) => Some(quiet.min(requested)),
+            (quiet, requested) => quiet.or(requested),
+        }
+    }
+
+    /// The pending repos were handed to a flush.
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// Work a socket client asked the monitor loop to do.
 ///
 /// Socket tasks only queue requests: the loop runs every scan and is the
@@ -304,6 +345,8 @@ where
     let mut pending: HashSet<PathBuf> = HashSet::new();
     // The subset of `pending` a client named in `REFRESH <path>`.
     let mut explicit: HashSet<PathBuf> = HashSet::new();
+    // When `pending` is flushed. Kept across loop turns, like `next_full_scan`.
+    let mut flush = FlushSchedule::default();
     let mut interval = interval.max(MIN_FULLSCAN_INTERVAL);
     // A deadline, not a per-iteration sleep: a steady stream of filesystem
     // events must not postpone the safety-net scan forever.
@@ -321,7 +364,7 @@ where
 
     loop {
         let idle = job.is_none();
-        let debounce_active = !pending.is_empty();
+        let flush_at = flush.deadline();
         let mut config_changed = false;
         let mut rescanned = false;
 
@@ -398,6 +441,7 @@ where
                     &mut next_full_scan,
                     &mut pending,
                     &mut explicit,
+                    &mut flush,
                 );
             },
             Some(()) = reload_rx.recv() => {
@@ -425,8 +469,14 @@ where
             },
             Some(repo_path) = fs_rx.recv() => {
                 pending.insert(repo_path);
+                flush.file_changed(Instant::now());
             },
-            _ = tokio::time::sleep(FS_EVENT_DEBOUNCE), if debounce_active && idle => {
+            // The expression is built even while the branch is disabled, so
+            // it needs a value when nothing is pending.
+            _ = tokio::time::sleep_until(flush_at.unwrap_or(next_full_scan)),
+                if flush_at.is_some() && idle =>
+            {
+                flush.clear();
                 let config = live.snapshot();
                 let owner_types = owner_types.clone();
                 let ambient_upgrades = ambient_upgrades.clone();
@@ -527,20 +577,23 @@ fn rescheduled_full_scan(current: Instant, now: Instant, delay: Duration) -> Ins
 /// Fold one socket request into the loop's schedule.
 ///
 /// `Full` only pulls the deadline forward, so any number of requests that
-/// arrive before the scan starts collapse into it. `Repo` joins the
-/// debounced flush and is marked explicit (see [`flush_pending`]).
+/// arrive before the scan starts collapse into it. `Repo` joins the next
+/// flush, is marked explicit (see [`wanted_rescans`]), and puts a deadline on
+/// that flush that later events cannot push back.
 fn apply_scan_request(
     request: ScanRequest,
     now: Instant,
     next_full_scan: &mut Instant,
     pending: &mut HashSet<PathBuf>,
     explicit: &mut HashSet<PathBuf>,
+    flush: &mut FlushSchedule,
 ) {
     match request {
         ScanRequest::Full => *next_full_scan = (*next_full_scan).min(now),
         ScanRequest::Repo(path) => {
             pending.insert(path.clone());
             explicit.insert(path);
+            flush.requested(now);
         }
     }
 }
@@ -801,8 +854,8 @@ fn start_filesystem_watcher(
 /// Whether a raw watcher path can change a repo's badge.
 ///
 /// Working-tree paths always can, lock files included (`Cargo.lock` is
-/// content). Inside `.git` only branch, index, config, ref and
-/// in-progress-operation state can; objects, logs, `FETCH_HEAD` and other
+/// content). Inside `.git` only branch, index, config, ref, local-exclude
+/// and in-progress-operation state can; objects, logs, `FETCH_HEAD` and other
 /// tools' scratch files cannot. Forwarding those would make every scan the
 /// trigger for the next one, since any git command (the monitor's own
 /// `git status` included) may touch them. Lock files inside `.git` never
@@ -834,6 +887,7 @@ fn is_badge_relevant(path: &Path) -> bool {
             | "CHERRY_PICK_HEAD"
             | "REVERT_HEAD"]
             | ["refs", ..]
+            | ["info", "exclude"]
             | ["logs", "refs", "stash"]
             | ["rebase-merge" | "rebase-apply", ..]
             | ["worktrees", _, "HEAD" | "index"]

@@ -80,9 +80,20 @@ fn phase_line(summary: &OpSummary, verb: &str, noun: &str, detail: &str) -> Stri
     }
 }
 
+/// "owner/repo: reason" for each failed clone, then each failed fetch (git's
+/// error trimmed to its first line).
+fn failed_repos(outcome: &SyncExecutionOutcome) -> Vec<String> {
+    let clone_results = outcome.clone_results.iter().map(|r| (&r.repo, &r.result));
+    let sync_results = outcome.sync_results.iter().map(|r| (&r.repo, &r.result));
+    clone_results
+        .chain(sync_results)
+        .filter_map(|(repo, result)| Some(repo_line(repo, result.error_message()?)))
+        .collect()
+}
+
 /// One line per repository that did not sync: each failed clone and fetch
-/// (git's error trimmed to its first line), then each repository skipped at
-/// planning or during a phase. Empty when everything succeeded.
+/// (see [`failed_repos`]), then each repository skipped at planning or
+/// during a phase. Empty when everything succeeded.
 fn failure_lines(
     outcome: &SyncExecutionOutcome,
     skipped_at_planning: &[(&OwnedRepo, &str)],
@@ -91,10 +102,9 @@ fn failure_lines(
     let sync_results = outcome.sync_results.iter().map(|r| (&r.repo, &r.result));
     let results: Vec<_> = clone_results.chain(sync_results).collect();
 
-    let failed = results.iter().filter_map(|(repo, result)| {
-        let error = result.error_message()?;
-        Some(format_error(&repo_line(repo, error)))
-    });
+    let failed = failed_repos(outcome)
+        .into_iter()
+        .map(|line| format_error(&line));
     let skipped_during_phase = results.iter().filter_map(|(repo, result)| {
         let reason = result.skip_reason()?;
         Some(format_skipped(&repo_line(repo, reason)))
@@ -251,15 +261,22 @@ pub async fn run(args: &SyncCmdArgs, config: &Config, output: &Output) -> Result
         phase
     };
 
-    // Summary, failures and skips print at the default level; only -q and
-    // --json hide them.
+    // Summary, failures and skips print at the default level; -q and --json
+    // hide them. Under -q the failed repositories still go to stderr: they
+    // are errors, and quiet output reports errors.
     let outcome = SyncExecutionOutcome::from_phases(clone_phase, fetch_phase);
     let skipped = prepared.skipped_at_planning();
     for line in summary_lines(&outcome, operation, skipped.len()) {
         output.summary(&line);
     }
-    for line in failure_lines(&outcome, &skipped) {
-        output.summary(&line);
+    if output.shows_summary() {
+        for line in failure_lines(&outcome, &skipped) {
+            output.summary(&line);
+        }
+    } else {
+        for line in failed_repos(&outcome) {
+            output.error(&line);
+        }
     }
 
     // Update last_synced

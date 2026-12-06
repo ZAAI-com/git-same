@@ -206,7 +206,10 @@ impl<G: GitOperations + 'static> CloneManager<G> {
     /// Returns a summary of operations and individual results, in input
     /// order. Progress is reported as each clone finishes, not in input
     /// order, so one slow repository never holds the count back. Dropping
-    /// the returned future aborts the clones that have not finished.
+    /// the returned future drops the clones still queued and stops waiting
+    /// for the running ones. A `git clone` already running on the blocking
+    /// pool cannot be interrupted: it finishes on its own and may still write
+    /// to its target folder.
     pub async fn clone_repos(
         &self,
         base_path: &Path,

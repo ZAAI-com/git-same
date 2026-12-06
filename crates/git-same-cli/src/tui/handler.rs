@@ -10,7 +10,7 @@ use super::event::{AppEvent, BackendMessage};
 use super::screens;
 use crate::setup::state::{SetupOutcome, SetupStep};
 use git_same_core::cache::SyncHistoryManager;
-use git_same_core::config::WorkspaceManager;
+use git_same_core::config::{WorkspaceConfig, WorkspaceManager};
 use git_same_core::domain::RepoPathTemplate;
 use git_same_core::types::SyncHistoryEntry;
 
@@ -251,7 +251,7 @@ async fn handle_setup_wizard_key(app: &mut App, key: KeyEvent) {
             app.screen = Screen::Dashboard;
             app.screen_stack.clear();
         } else {
-            // Cancelled — return to previous screen when available, else quit.
+            // Cancelled: return to previous screen when available, else quit.
             app.setup_state = None;
             if app.screen_stack.is_empty() {
                 app.should_quit = true;
@@ -265,24 +265,39 @@ async fn handle_setup_wizard_key(app: &mut App, key: KeyEvent) {
 /// Reload workspaces after an org edit and return to the Workspaces screen.
 fn finish_org_edit(app: &mut App, root: &std::path::Path) {
     match WorkspaceManager::list() {
-        Ok(workspaces) => {
-            if let Some(ws) = workspaces.iter().find(|ws| ws.root_path == root) {
-                if app
-                    .active_workspace
-                    .as_ref()
-                    .is_some_and(|active| active.root_path == root)
-                {
-                    app.active_workspace = Some(ws.clone());
-                }
-            }
-            app.workspaces = workspaces;
-        }
+        Ok(workspaces) => apply_org_edit(app, workspaces, root),
         Err(e) => {
             app.error_message = Some(format!("Failed to load workspaces: {}", e));
         }
     }
     app.setup_state = None;
     app.go_back();
+}
+
+/// Take over the workspaces reloaded after an org edit.
+///
+/// When the edited workspace is the active one and its orgs changed, what was
+/// discovered and scanned under the old orgs is dropped, as on a workspace
+/// switch. Otherwise the dashboard would keep counting a deselected org until
+/// the next sync.
+fn apply_org_edit(app: &mut App, workspaces: Vec<WorkspaceConfig>, root: &std::path::Path) {
+    let edited = workspaces.iter().find(|ws| ws.root_path == root).cloned();
+    app.workspaces = workspaces;
+    let Some(edited) = edited else {
+        return;
+    };
+    let Some(active) = app
+        .active_workspace
+        .as_ref()
+        .filter(|active| active.root_path == root)
+    else {
+        return;
+    };
+    let orgs_changed = active.orgs != edited.orgs;
+    app.active_workspace = Some(edited);
+    if orgs_changed {
+        app.reset_discovered_data();
+    }
 }
 
 /// Compute the filesystem path for a repo from its full name (e.g. "org/repo").

@@ -6,8 +6,8 @@
 use crate::auth::process::run_with_timeout;
 use crate::errors::GitError;
 use crate::git::traits::{
-    BranchInfo, CloneOptions, FetchResult, GitOperations, PullResult, RemoteInfo, RepoStatus,
-    WorktreeInfo,
+    lies_in_skipped_dir, BranchInfo, CloneOptions, FetchResult, GitOperations, PullResult,
+    RemoteInfo, RepoStatus, WorktreeInfo,
 };
 use std::collections::HashSet;
 use std::io::ErrorKind;
@@ -23,6 +23,11 @@ const APPLE_GIT_LAUNCHER: &str = "/usr/bin/git";
 
 /// How long resolving the real git through `xcrun` may take.
 const XCRUN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Most pathspec bytes handed to one `git ls-files` call. Windows caps a
+/// whole command line at 32,767 characters, far below the POSIX limits, so
+/// the batches stay well under that.
+const PATHSPEC_BATCH_BYTES: usize = 16 * 1024;
 
 /// The git program every call runs, resolved once per process.
 static GIT_PROGRAM: OnceLock<PathBuf> = OnceLock::new();
@@ -650,10 +655,10 @@ impl GitOperations for ShellGit {
         let (mut files, dirs) = split_ignored_entries(&listing, skip_dirs);
 
         // Look inside the collapsed folders that are not dependency folders,
-        // all in one call, so a `config/.env` in an ignored `config/` is
-        // still found.
-        if !dirs.is_empty() {
-            let specs: Vec<String> = dirs.iter().map(|d| format!(":(literal){d}")).collect();
+        // so a `config/.env` in an ignored `config/` is still found. Usually
+        // one call; thousands of folders would not fit one command line.
+        let specs: Vec<String> = dirs.iter().map(|d| format!(":(literal){d}")).collect();
+        for batch in batch_by_bytes(&specs, PATHSPEC_BATCH_BYTES) {
             let mut args = vec![
                 "ls-files",
                 "-z",
@@ -662,7 +667,7 @@ impl GitOperations for ShellGit {
                 "--exclude-standard",
                 "--",
             ];
-            args.extend(specs.iter().map(String::as_str));
+            args.extend(batch.iter().map(String::as_str));
             let inside = self.run_git_nul_separated(&args, repo_path)?;
             files.extend(split_ignored_entries(&inside, skip_dirs).0);
         }
@@ -690,6 +695,28 @@ impl ShellGit {
     }
 }
 
+/// Splits `items` into consecutive runs of at most `budget` bytes each,
+/// counting one separator per item. An item larger than the budget gets a run
+/// of its own, so nothing is ever dropped.
+fn batch_by_bytes(items: &[String], budget: usize) -> Vec<&[String]> {
+    let mut batches = Vec::new();
+    let mut start = 0;
+    let mut bytes = 0;
+    for (index, item) in items.iter().enumerate() {
+        let cost = item.len() + 1;
+        if index > start && bytes + cost > budget {
+            batches.push(&items[start..index]);
+            start = index;
+            bytes = 0;
+        }
+        bytes += cost;
+    }
+    if start < items.len() {
+        batches.push(&items[start..]);
+    }
+    batches
+}
+
 /// Splits NUL-separated `ls-files --directory` output into ignored files and
 /// collapsed folders (`dir/`), dropping every entry that lies in, or is, a
 /// folder named in `skip_dirs` (dependency folders such as `node_modules`).
@@ -697,11 +724,7 @@ fn split_ignored_entries(listing: &str, skip_dirs: &[String]) -> (Vec<String>, V
     let mut files = Vec::new();
     let mut dirs = Vec::new();
     for entry in listing.split('\0').filter(|entry| !entry.is_empty()) {
-        let in_skipped_dir = entry
-            .trim_end_matches('/')
-            .split('/')
-            .any(|component| skip_dirs.iter().any(|skip| skip == component));
-        if in_skipped_dir {
+        if lies_in_skipped_dir(entry, skip_dirs) {
             continue;
         }
         if entry.ends_with('/') {

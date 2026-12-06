@@ -180,3 +180,29 @@ async fn workspace_key_d_does_not_clear_when_already_default() {
     );
     assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
 }
+
+fn render_output(app: &App) -> String {
+    let backend = ratatui::backend::TestBackend::new(110, 32);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|frame| render(app, frame)).unwrap();
+
+    let buffer = terminal.backend().buffer();
+    let mut text = String::new();
+    for y in 0..buffer.area.height {
+        for x in 0..buffer.area.width {
+            text.push_str(buffer[(x, y)].symbol());
+        }
+        text.push('\n');
+    }
+    text
+}
+
+#[test]
+fn render_shows_a_failed_action() {
+    let mut app = build_workspace_app(None);
+    assert!(!render_output(&app).contains("Error:"));
+
+    // What [e] sets when the provider cannot be authenticated.
+    app.error_message = Some("Cannot edit organizations: not logged in".to_string());
+    assert!(render_output(&app).contains("Error: Cannot edit organizations: not logged in"));
+}

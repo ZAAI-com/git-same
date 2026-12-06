@@ -228,3 +228,16 @@ fn render_org_edit_names_the_workspace() {
     let output = render_output(&state);
     assert!(output.contains("Select organizations to sync into /tmp/ws-edit"));
 }
+
+/// A failed save in edit mode stays on this screen, so its error shows here.
+#[test]
+fn render_shows_a_save_error() {
+    let ws =
+        git_same_core::config::WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/ws-edit"));
+    let mut state = SetupState::for_org_edit(ws, "token".to_string(), None);
+    state.org_loading = false;
+    assert!(!render_output(&state).contains("Error:"));
+
+    state.error_message = Some("Select at least one organization".to_string());
+    assert!(render_output(&state).contains("Error: Select at least one organization"));
+}

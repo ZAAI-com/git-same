@@ -215,7 +215,9 @@ impl<G: GitOperations + 'static> SyncManager<G> {
     /// Returns a summary and the individual results, in input order.
     /// Progress is reported as each repository finishes, not in input order,
     /// so one slow repository never holds the count back. Dropping the
-    /// returned future aborts the syncs that have not finished.
+    /// returned future drops the syncs still queued and stops waiting for the
+    /// running ones. A git call already running on the blocking pool cannot
+    /// be interrupted: it finishes on its own.
     pub async fn sync_repos(
         &self,
         repos: Vec<LocalRepo>,

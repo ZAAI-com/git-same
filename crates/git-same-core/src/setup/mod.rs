@@ -8,7 +8,7 @@ pub mod state;
 use crate::auth::{get_auth_for_provider, gh_cli};
 use crate::cache::invalidate_workspace_cache;
 use crate::checks::CheckResult;
-use crate::config::{Config, WorkspaceConfig, WorkspaceManager, WorkspaceProvider};
+use crate::config::{Config, WorkspaceConfig, WorkspaceManager, WorkspaceProvider, WorkspaceStore};
 use crate::errors::{AppError, Result};
 use crate::provider::create_provider;
 pub use state::{
@@ -127,18 +127,37 @@ pub fn workspace_with_selected_orgs(state: &SetupState) -> Result<WorkspaceConfi
 
 /// Persists the org selection of the workspace being edited.
 ///
+/// Only the orgs are written, and onto the workspace as it is on disk now,
+/// not onto the snapshot taken when the picker opened: a sync that finished
+/// meanwhile has stamped `last_synced`, and the app may have changed filters.
+/// A selection left as it was writes nothing at all.
+///
 /// A changed selection also drops the workspace's discovery cache: it only
 /// holds repos found under the old orgs, so a sync that reused it would never
 /// clone a newly added org.
 pub fn save_workspace_orgs(state: &SetupState) -> Result<()> {
-    let updated = workspace_with_selected_orgs(state)?;
-    WorkspaceManager::save(&updated)?;
-    let orgs_changed = state
+    save_workspace_orgs_at(state, &Config::default_path()?)
+}
+
+/// [`save_workspace_orgs`] against a specific global config file.
+fn save_workspace_orgs_at(state: &SetupState, global_config_path: &std::path::Path) -> Result<()> {
+    let selected = workspace_with_selected_orgs(state)?;
+    let unchanged = state
         .edit_workspace
         .as_ref()
-        .is_some_and(|previous| previous.orgs != updated.orgs);
+        .is_some_and(|opened| opened.orgs == selected.orgs);
+    if unchanged {
+        return Ok(());
+    }
+
+    // A workspace that no longer loads is written from the snapshot.
+    let mut current =
+        WorkspaceStore::load(&selected.root_path).unwrap_or_else(|_| selected.clone());
+    let orgs_changed = current.orgs != selected.orgs;
+    current.orgs = selected.orgs;
+    WorkspaceStore::save_with_registry_config_path(&current, global_config_path)?;
     if orgs_changed {
-        invalidate_workspace_cache(&updated.root_path);
+        invalidate_workspace_cache(&current.root_path);
     }
     Ok(())
 }
@@ -165,7 +184,7 @@ pub fn save_workspace(state: &SetupState) -> Result<()> {
 
     // Paint the Git-Same workspace folder icon onto the root so Finder marks
     // it the way Synology Drive marks its synced folders. Failure is logged
-    // but non-fatal — the workspace is already persisted at this point and
+    // but non-fatal: the workspace is already persisted at this point and
     // we don't want a Cocoa-level glitch to abort setup. Opt-out via
     // `[ui] custom_folder_icon = false` in the global config.
     let ui = Config::load().map(|c| c.ui).unwrap_or_default();

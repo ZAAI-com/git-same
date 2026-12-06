@@ -254,6 +254,12 @@ fn test_detect_boot_volume_aliases_invariants() {
 fn a_cancelled_scan_stops_before_scanning_anything() {
     let tmp = tempfile::TempDir::new().unwrap();
     std::fs::create_dir_all(tmp.path().join("alpha/.git")).unwrap();
+    // A loadable workspace, so its absence below is the cancel flag's doing
+    // and not a missing config.
+    let workspace = crate::config::WorkspaceConfig::new_from_root(tmp.path());
+    let config_path = crate::config::WorkspaceStore::config_path(tmp.path());
+    std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+    std::fs::write(&config_path, workspace.to_toml().unwrap()).unwrap();
 
     let mock = MockGit::new();
     let mut cfg = Config::default();
@@ -262,6 +268,12 @@ fn a_cancelled_scan_stops_before_scanning_anything() {
     cfg.finder.max_depth = 2;
     cfg.finder.exclude_dirs = Vec::new();
     cfg.workspaces = vec![tmp.path().to_string_lossy().to_string()];
+
+    // Control: without a cancel the same setup yields the workspace and the
+    // ambient repo.
+    let control = RepoScanService::new(&mock, &cfg).scan_all(1).unwrap();
+    assert_eq!(control.workspaces.len(), 1);
+    assert_eq!(control.repos.len(), 1);
 
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let service = RepoScanService::new(&mock, &cfg).with_cancel(cancel.clone());
@@ -306,6 +318,6 @@ fn the_ignored_check_can_be_switched_off() {
     let status = RepoScanService::new(&mock, &config)
         .with_ignored_check(false)
         .scan_repo(&repo, None, None);
-    assert_ne!(status.badge, Badge::Blue);
+    assert_eq!(status.badge, Badge::Green);
     assert!(mock.call_log().ignored_listings.is_empty());
 }

@@ -308,10 +308,12 @@ async fn test_clone_repos_zero_concurrency_is_clamped() {
 }
 
 /// Records `start:<repo>:<index>` and `done:<repo>:<index>` in call order.
-/// Optionally holds one repository's start for a while to make it finish last.
+/// Optionally holds one repository's start until every other repository is
+/// done, which makes it finish last without depending on timing.
 #[derive(Default)]
 struct RecordingProgress {
     events: std::sync::Mutex<Vec<String>>,
+    recorded: std::sync::Condvar,
     slow: Option<&'static str>,
 }
 
@@ -321,6 +323,19 @@ impl RecordingProgress {
             .lock()
             .unwrap()
             .push(format!("{kind}:{}:{index}", repo.full_name()));
+        self.recorded.notify_all();
+    }
+
+    /// Blocks until `count` repositories are done. Gives up after a generous
+    /// limit, so a broken implementation fails the assertions, not the run.
+    fn wait_for_done(&self, count: usize) {
+        let events = self.events.lock().unwrap();
+        let _ = self
+            .recorded
+            .wait_timeout_while(events, std::time::Duration::from_secs(10), |events| {
+                events.iter().filter(|e| e.starts_with("done:")).count() < count
+            })
+            .unwrap();
     }
 
     fn events(&self) -> Vec<String> {
@@ -329,10 +344,10 @@ impl RecordingProgress {
 }
 
 impl CloneProgress for RecordingProgress {
-    fn on_start(&self, repo: &OwnedRepo, index: usize, _total: usize) {
+    fn on_start(&self, repo: &OwnedRepo, index: usize, total: usize) {
         self.record("start", repo, index);
         if self.slow == Some(repo.full_name()) {
-            std::thread::sleep(std::time::Duration::from_millis(300));
+            self.wait_for_done(total - 1);
         }
     }
 

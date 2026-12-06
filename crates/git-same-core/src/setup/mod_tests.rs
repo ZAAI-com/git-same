@@ -169,3 +169,72 @@ fn empty_org_list_becomes_explicit_after_deselecting_one() {
     }
     assert!(workspace_with_selected_orgs(&state).is_err());
 }
+
+/// A registered workspace on disk with `orgs = ["old"]`, plus the global
+/// config file it is registered in.
+fn saved_workspace(dir: &std::path::Path) -> (WorkspaceConfig, std::path::PathBuf) {
+    let global = dir.join("config.toml");
+    std::fs::write(&global, "").unwrap();
+    let root = dir.join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut ws = WorkspaceConfig::new_from_root(&root);
+    ws.orgs = vec!["old".to_string()];
+    WorkspaceStore::save_with_registry_config_path(&ws, &global).unwrap();
+    (ws, global)
+}
+
+fn write_cache_file(root: &std::path::Path) -> std::path::PathBuf {
+    let cache = WorkspaceManager::cache_path(root);
+    std::fs::write(&cache, "{}").unwrap();
+    cache
+}
+
+#[test]
+fn save_workspace_orgs_keeps_what_changed_on_disk_since_the_picker_opened() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ws, global) = saved_workspace(tmp.path());
+    let root = ws.root_path.clone();
+
+    // The picker opens on a snapshot and the user ticks "new".
+    let mut state = SetupState::for_org_edit(ws, "token".to_string(), None);
+    state.apply_discovered_orgs(vec![discovered("new"), discovered("old")]);
+    state.orgs[0].selected = true;
+
+    // Meanwhile a sync finishes and stamps the workspace.
+    let mut on_disk = WorkspaceStore::load(&root).unwrap();
+    on_disk.last_synced = Some("2026-12-06T10:00:00+00:00".to_string());
+    WorkspaceStore::save_with_registry_config_path(&on_disk, &global).unwrap();
+    let cache = write_cache_file(&root);
+
+    save_workspace_orgs_at(&state, &global).unwrap();
+
+    let saved = WorkspaceStore::load(&root).unwrap();
+    assert_eq!(saved.orgs, vec!["new", "old"]);
+    assert_eq!(
+        saved.last_synced.as_deref(),
+        Some("2026-12-06T10:00:00+00:00"),
+        "the sync's stamp must survive the org edit"
+    );
+    assert!(!cache.exists(), "a changed selection drops the cache");
+}
+
+#[test]
+fn save_workspace_orgs_writes_nothing_when_the_selection_is_unchanged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (ws, global) = saved_workspace(tmp.path());
+    let root = ws.root_path.clone();
+
+    let mut state = SetupState::for_org_edit(ws, "token".to_string(), None);
+    state.apply_discovered_orgs(vec![discovered("new"), discovered("old")]);
+
+    // Another editor replaces the orgs while the picker is open.
+    let mut on_disk = WorkspaceStore::load(&root).unwrap();
+    on_disk.orgs = vec!["other".to_string()];
+    WorkspaceStore::save_with_registry_config_path(&on_disk, &global).unwrap();
+    let cache = write_cache_file(&root);
+
+    save_workspace_orgs_at(&state, &global).unwrap();
+
+    assert_eq!(WorkspaceStore::load(&root).unwrap().orgs, vec!["other"]);
+    assert!(cache.exists(), "nothing changed, so the cache stays");
+}

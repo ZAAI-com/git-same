@@ -1,4 +1,4 @@
-//! Workspace screen — two-pane layout with workspace list (left) and detail (right).
+//! Workspace screen: two-pane layout with workspace list (left) and detail (right).
 //!
 //! Left sidebar lists all workspaces plus a "Create New Workspace" entry.
 //! Right panel shows detail for the selected workspace or a create prompt.
@@ -747,10 +747,17 @@ fn render_bottom_actions(app: &App, frame: &mut Frame, area: Rect) {
         .fg(Color::Rgb(37, 99, 235))
         .add_modifier(Modifier::BOLD);
 
-    // Line 1: intentionally blank (action hints are shown inline in the right panel)
-    let actions = Paragraph::new(vec![Line::from("")]).centered();
+    // Line 1: blank (action hints are shown inline in the right panel) unless
+    // an action failed, e.g. [e] could not authenticate. Any key clears it.
+    let actions = match &app.error_message {
+        Some(message) => Paragraph::new(Line::from(Span::styled(
+            format!(" Error: {}", message),
+            Style::default().fg(Color::Red),
+        ))),
+        None => Paragraph::new(Line::from("")),
+    };
 
-    // Line 2: Navigation — left (quit, back) and right (arrows)
+    // Line 2: Navigation, left (quit, back) and right (arrows)
     let nav_cols =
         Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).split(rows[1]);
 

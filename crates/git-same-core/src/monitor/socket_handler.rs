@@ -78,8 +78,10 @@ pub async fn handle_socket_connection(
         writer.write_all(response.as_bytes()).await?;
         writer.flush().await
     };
-    if tokio::time::timeout(timeout, reply).await.is_err() {
-        debug!("Socket client did not take the response in time; dropping it");
+    match tokio::time::timeout(timeout, reply).await {
+        Err(_) => debug!("Socket client did not take the response in time; dropping it"),
+        Ok(Err(e)) => debug!(error = %e, "Failed to write to socket"),
+        Ok(Ok(())) => {}
     }
 }
 

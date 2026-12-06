@@ -254,12 +254,15 @@ fn git_in(dir: &Path, args: &[&str]) {
     );
 }
 
-/// Sets the fixture's identity locally. fsmonitor is pinned off because
-/// `ShellGit` itself still reads the user's global config.
+/// Sets the fixture's identity locally. fsmonitor is pinned off and
+/// untracked-file reporting on because `ShellGit` itself still reads the
+/// user's global config (a global `status.showUntrackedFiles=no` would hide
+/// the untracked files these tests count).
 fn configure_repo(dir: &Path) {
     git_in(dir, &["config", "user.name", "Git-Same Test"]);
     git_in(dir, &["config", "user.email", "test@example.com"]);
     git_in(dir, &["config", "core.fsmonitor", "false"]);
+    git_in(dir, &["config", "status.showUntrackedFiles", "normal"]);
 }
 
 /// Creates a repo on `main` with one committed file, `a.txt`.
@@ -582,6 +585,53 @@ fn test_split_ignored_entries_matches_whole_components_only() {
     );
     assert_eq!(files, vec!["my_node_modules/.env"]);
     assert_eq!(dirs, vec!["buildtools/"]);
+}
+
+#[test]
+fn test_split_ignored_entries_never_drops_a_file_for_its_own_name() {
+    // `skip_dirs` names folders: the files `.env` and `build` stay.
+    let (files, dirs) = split_ignored_entries(
+        ".env\0config/.env\0.env/\0nested/.env/\0.env/token\0build\0",
+        &skip(&[".env", "build"]),
+    );
+    assert_eq!(files, vec![".env", "config/.env", "build"]);
+    assert!(dirs.is_empty(), "{dirs:?}");
+}
+
+#[test]
+fn test_batch_by_bytes_keeps_every_run_within_the_budget() {
+    // Each item costs its length plus one separator.
+    let items = skip(&["aaaa", "bbbb", "cc", "dddddddddddd", "e"]);
+    let batches = batch_by_bytes(&items, 10);
+    assert_eq!(
+        batches,
+        vec![&items[0..2], &items[2..3], &items[3..4], &items[4..5]],
+        "an oversized item gets a run of its own"
+    );
+    assert_eq!(batches.concat(), items, "nothing dropped, order kept");
+
+    assert_eq!(batch_by_bytes(&items, 1024), vec![&items[..]]);
+    assert!(batch_by_bytes(&[], 10).is_empty());
+}
+
+#[test]
+fn test_list_ignored_files_expands_more_folders_than_fit_one_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    init_repo_with_commit(repo);
+    std::fs::write(repo.join(".gitignore"), "cache-*/\n").unwrap();
+    // Twice the pathspec budget, so the expansion needs several calls.
+    let padding = "x".repeat(60);
+    let count = 2 * PATHSPEC_BATCH_BYTES / padding.len();
+    for i in 0..count {
+        let folder = repo.join(format!("cache-{i:04}-{padding}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(".env"), "x").unwrap();
+    }
+
+    let files = ShellGit::new().list_ignored_files(repo, &[]).unwrap();
+    assert_eq!(files.len(), count, "one .env per ignored folder");
+    assert!(files.iter().all(|file| file.ends_with("/.env")));
 }
 
 #[test]

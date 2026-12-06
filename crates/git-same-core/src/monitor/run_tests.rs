@@ -164,6 +164,7 @@ fn only_badge_relevant_paths_inside_git_pass_the_watcher() {
         ".git/index",
         ".git/config",
         ".git/packed-refs",
+        ".git/info/exclude",
         ".git/logs/refs/stash",
         ".git/MERGE_HEAD",
         ".git/rebase-merge/done",
@@ -226,6 +227,7 @@ fn repeated_full_requests_collapse_into_one_due_scan() {
     let mut next_full_scan = now + Duration::from_secs(600);
     let mut pending = HashSet::new();
     let mut explicit = HashSet::new();
+    let mut flush = FlushSchedule::default();
     for _ in 0..3 {
         apply_scan_request(
             ScanRequest::Full,
@@ -233,6 +235,7 @@ fn repeated_full_requests_collapse_into_one_due_scan() {
             &mut next_full_scan,
             &mut pending,
             &mut explicit,
+            &mut flush,
         );
     }
     assert_eq!(next_full_scan, now, "one scan, due now");
@@ -244,9 +247,11 @@ fn repeated_full_requests_collapse_into_one_due_scan() {
         &mut next_full_scan,
         &mut pending,
         &mut explicit,
+        &mut flush,
     );
     assert_eq!(next_full_scan, now);
     assert!(pending.is_empty() && explicit.is_empty());
+    assert_eq!(flush.deadline(), None, "a full request queues no flush");
 }
 
 #[test]
@@ -256,6 +261,7 @@ fn repo_requests_join_the_flush_as_explicit() {
     let mut next_full_scan = later;
     let mut pending = HashSet::new();
     let mut explicit = HashSet::new();
+    let mut flush = FlushSchedule::default();
     let repo = PathBuf::from("/tmp/repo");
     apply_scan_request(
         ScanRequest::Repo(repo.clone()),
@@ -263,6 +269,7 @@ fn repo_requests_join_the_flush_as_explicit() {
         &mut next_full_scan,
         &mut pending,
         &mut explicit,
+        &mut flush,
     );
     assert!(pending.contains(&repo));
     assert!(explicit.contains(&repo));
@@ -270,6 +277,45 @@ fn repo_requests_join_the_flush_as_explicit() {
         next_full_scan, later,
         "a repo request never forces a full scan"
     );
+    assert_eq!(flush.deadline(), Some(now + FS_EVENT_DEBOUNCE));
+}
+
+#[test]
+fn file_changes_keep_their_trailing_debounce() {
+    let now = Instant::now();
+    let mut flush = FlushSchedule::default();
+    assert_eq!(flush.deadline(), None);
+
+    flush.file_changed(now);
+    assert_eq!(flush.deadline(), Some(now + FS_EVENT_DEBOUNCE));
+
+    // Each further change in the burst restarts the quiet window.
+    let later = now + Duration::from_millis(500);
+    flush.file_changed(later);
+    assert_eq!(flush.deadline(), Some(later + FS_EVENT_DEBOUNCE));
+
+    flush.clear();
+    assert_eq!(flush.deadline(), None);
+}
+
+#[test]
+fn a_requested_flush_is_never_pushed_back() {
+    let now = Instant::now();
+    let requested = now + FS_EVENT_DEBOUNCE;
+    let mut flush = FlushSchedule::default();
+    flush.requested(now);
+
+    // Neither a burst of file changes nor a second request moves it.
+    flush.file_changed(now + Duration::from_millis(500));
+    flush.file_changed(now + Duration::from_millis(700));
+    flush.requested(now + Duration::from_millis(600));
+    assert_eq!(flush.deadline(), Some(requested));
+
+    // A quiet window that ends first still flushes sooner.
+    let mut flush = FlushSchedule::default();
+    flush.file_changed(now);
+    flush.requested(now + Duration::from_millis(100));
+    assert_eq!(flush.deadline(), Some(now + FS_EVENT_DEBOUNCE));
 }
 
 /// Serializes the tests that install the global `BEFORE_JOB` hook. These
@@ -400,6 +446,50 @@ async fn the_loop_answers_clients_while_a_scan_runs_and_reruns_once() {
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(jobs.started(), 2, "exactly one follow-up scan");
 
+    stop.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), task)
+        .await
+        .expect("monitor must stop promptly")
+        .unwrap()
+        .unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_requested_rescan_runs_while_clients_keep_connecting() {
+    use crate::ipc::Reply;
+    let _serial = JOB_HOOK_LOCK.lock().await;
+    let jobs = HeldJobs::install();
+    let (dir, client, stop, task) = start_monitor().await;
+    let quick = std::time::Duration::from_millis(500);
+
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    assert_eq!(
+        client
+            .request(&format!("REFRESH {}", repo.display()), quick)
+            .await
+            .unwrap(),
+        Reply::Answered("OK\n".into())
+    );
+
+    // A client every 100 ms, well inside the debounce window. A sleep rebuilt
+    // on every loop turn would restart each time and never fire.
+    let give_up = std::time::Instant::now() + FS_EVENT_DEBOUNCE * 4;
+    while jobs.started() == 0 && std::time::Instant::now() < give_up {
+        assert_eq!(
+            client.request("PING", quick).await.unwrap(),
+            Reply::Answered("PONG\n".into())
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(
+        jobs.started(),
+        1,
+        "the requested rescan must not wait for clients to go quiet"
+    );
+
+    jobs.release.send(()).unwrap();
     stop.send(()).unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(2), task)
         .await
