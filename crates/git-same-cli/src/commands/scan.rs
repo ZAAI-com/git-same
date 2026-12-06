@@ -69,7 +69,13 @@ pub fn run(args: &ScanArgs, config_path: Option<&Path>, output: &Output) -> Resu
                             Some(path) => WorkspaceStore::save_with_registry_config_path(&ws, path),
                             // The default config is shared with the app and the
                             // monitor commands; an explicit one is the caller's own.
-                            None => with_config_lock(|| WorkspaceStore::save(&ws)),
+                            // Loaded again inside the lock: the copy from above
+                            // can be older than a sync stamp or an edit that was
+                            // saved while this command waited for the lock.
+                            None => with_config_lock(|| {
+                                let current = WorkspaceStore::load(ws_root)?;
+                                WorkspaceStore::save(&current)
+                            }),
                         };
                         match save_result {
                             Ok(()) => {

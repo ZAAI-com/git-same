@@ -173,11 +173,14 @@ fn write_org_selection(
     global_config_path: &std::path::Path,
 ) -> Result<()> {
     let mut orgs_changed = true;
-    let updated = WorkspaceStore::update(&selected.root_path, |current| {
-        orgs_changed = !same_orgs(&current.orgs, &selected.orgs);
-        current.orgs = selected.orgs.clone();
-    });
-    if updated.is_err() {
+    if WorkspaceStore::load(&selected.root_path).is_ok() {
+        // A write that fails here is the error: saving the snapshot instead
+        // would undo what changed on disk since the picker opened.
+        WorkspaceStore::update(&selected.root_path, |current| {
+            orgs_changed = !same_orgs(&current.orgs, &selected.orgs);
+            current.orgs = selected.orgs.clone();
+        })?;
+    } else {
         // A workspace that no longer loads is written from the snapshot.
         WorkspaceStore::save_with_registry_config_path(selected, global_config_path)?;
     }
