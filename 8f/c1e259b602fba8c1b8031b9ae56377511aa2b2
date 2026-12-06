@@ -1,0 +1,21 @@
+crates/git-same-app/ui/package.json
+  s_e0c00773599397::t_e290025c22fda0 6,14
+crates/git-same-app/ui/pnpm-lock.yaml
+  s_e0c00773599397::t_63e6c2c6f992ca 1-177,189-190,241-242,707-708,841,1182,1218
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8fc1e259b602fba8c1b8031b9ae56377511aa2b2",
+  "prompts": {},
+  "sessions": {
+    "s_e0c00773599397": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3ab81c64-0d96-4566-9060-2be18285cf13",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}

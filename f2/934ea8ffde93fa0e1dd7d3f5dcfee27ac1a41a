@@ -1,0 +1,29 @@
+Cargo.lock
+  s_c5505e3e30066c::t_fb8b3c5075197c 1595,1620,1641,2667,2669,4308,4310
+Cargo.toml
+  s_c5505e3e30066c::t_f32f288ae01791 10
+crates/git-same-app/tauri.conf.json
+  s_c5505e3e30066c::t_51432da7ccc40c 4
+crates/git-same-app/ui/package.json
+  s_c5505e3e30066c::t_27db07b2f4b231 4
+crates/git-same-cli/Cargo.toml
+  s_c5505e3e30066c::t_7dc9b97cf7087b 43
+macos/GitSameBadges/Info.plist
+  s_c5505e3e30066c::t_6cb88a46f377f4 20,22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f2934ea8ffde93fa0e1dd7d3f5dcfee27ac1a41a",
+  "prompts": {},
+  "sessions": {
+    "s_c5505e3e30066c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4b716ad2-b4f6-4e77-b3c2-826e8aa24fe8",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}

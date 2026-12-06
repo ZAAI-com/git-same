@@ -1,0 +1,21 @@
+.github/workflows/S2-Release-GitHub.yml
+  s_e0c00773599397::t_a68ec3618c63fe 68,520
+.github/workflows/S1-Test-CI.yml
+  s_e0c00773599397::t_a68ec3618c63fe 197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3072a2e24681d104a95aa49ad532cd2eb16f40b6",
+  "prompts": {},
+  "sessions": {
+    "s_e0c00773599397": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3ab81c64-0d96-4566-9060-2be18285cf13",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}

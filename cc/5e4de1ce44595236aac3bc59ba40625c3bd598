@@ -1,0 +1,76 @@
+crates/git-same-core/src/monitor/runtime_guard.rs
+  s_e0c00773599397::t_91c847a6ead537 131
+Cargo.toml
+  s_e0c00773599397::t_91c847a6ead537 31
+crates/git-same-core/src/provider/github/pagination_tests.rs
+  s_e0c00773599397::t_91c847a6ead537 52
+crates/git-same-cli/src/commands/refresh_tests.rs
+  s_e0c00773599397::t_91c847a6ead537 61
+crates/git-same-core/Cargo.toml
+  s_e0c00773599397::t_91c847a6ead537 29
+crates/git-same-app/Cargo.toml
+  s_e0c00773599397::t_91c847a6ead537 22
+crates/git-same-cli/src/commands/sync_cmd.rs
+  s_e0c00773599397::t_91c847a6ead537 285
+crates/git-same-cli/src/tui/screens/workspaces.rs
+  s_e0c00773599397::t_91c847a6ead537 673-685
+crates/git-same-core/src/provider/traits.rs
+  s_e0c00773599397::t_91c847a6ead537 59
+crates/git-same-core/src/timestamp_tests.rs
+  s_e0c00773599397::t_91c847a6ead537 1-35
+crates/git-same-app/src/commands.rs
+  s_e0c00773599397::t_91c847a6ead537 684,1549,1644-1648
+crates/git-same-core/src/lib.rs
+  s_e0c00773599397::t_91c847a6ead537 34
+crates/git-same-core/src/api/service.rs
+  s_e0c00773599397::t_91c847a6ead537 102
+crates/git-same-core/src/macos/monitor_agent/install.rs
+  s_e0c00773599397::t_91c847a6ead537 243
+crates/git-same-cli/src/commands/reset.rs
+  s_e0c00773599397::t_91c847a6ead537 434,438-448
+crates/git-same-cli/src/tui/screens/sync.rs
+  s_e0c00773599397::t_91c847a6ead537 1265-1266
+crates/git-same-cli/Cargo.toml
+  s_e0c00773599397::t_91c847a6ead537 54
+crates/git-same-cli/src/tui/handler.rs
+  s_e0c00773599397::t_91c847a6ead537 736
+crates/git-same-core/src/monitor/run.rs
+  s_e0c00773599397::t_91c847a6ead537 277
+crates/git-same-app/src/commands_tests.rs
+  s_e0c00773599397::t_91c847a6ead537 51,176,209
+crates/git-same-core/src/ipc/status_file.rs
+  s_e0c00773599397::t_91c847a6ead537 355-357
+crates/git-same-core/src/monitor/incremental.rs
+  s_e0c00773599397::t_91c847a6ead537 29,45
+crates/git-same-core/src/provider/github/pagination.rs
+  s_e0c00773599397::t_91c847a6ead537 52-55,59,64-68,70
+crates/git-same-core/src/timestamp.rs
+  s_e0c00773599397::t_91c847a6ead537 1-26
+crates/git-same-core/src/types/repo_tests.rs
+  s_e0c00773599397::t_91c847a6ead537 102-114
+  s_e0c00773599397::t_aaa33f771dc532 101
+crates/git-same-core/src/types/repo.rs
+  s_e0c00773599397::t_91c847a6ead537 6,58
+crates/git-same-cli/src/commands/reset_tests.rs
+  s_e0c00773599397::t_91c847a6ead537 2-3,43,49,60
+crates/git-same-cli/src/tui/screens/dashboard.rs
+  s_e0c00773599397::t_91c847a6ead537 230-242
+Cargo.lock
+  s_e0c00773599397::t_b31f38c1f0b604 1603,1622,1646
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "cc5e4de1ce44595236aac3bc59ba40625c3bd598",
+  "prompts": {},
+  "sessions": {
+    "s_e0c00773599397": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3ab81c64-0d96-4566-9060-2be18285cf13",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
