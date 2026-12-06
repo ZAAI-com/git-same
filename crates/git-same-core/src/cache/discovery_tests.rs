@@ -280,3 +280,16 @@ fn the_format_version_is_read_without_parsing_the_rest() {
     assert_eq!(cache_format_version(r#"{"last_discovery":0}"#), Some(0));
     assert_eq!(cache_format_version("not json"), None);
 }
+
+#[test]
+fn a_cache_is_reused_only_by_the_account_that_discovered_it() {
+    let cache = DiscoveryCache::new("alice".to_string(), inputs(&["org1"]), HashMap::new());
+    assert!(cache.was_discovered_as(Some("alice")));
+    assert!(!cache.was_discovered_as(Some("bob")));
+    // The current login could not be read: nothing to compare with.
+    assert!(cache.was_discovered_as(None));
+
+    // Written without a login: it cannot be held against anyone.
+    let unnamed = DiscoveryCache::new(String::new(), inputs(&["org1"]), HashMap::new());
+    assert!(unnamed.was_discovered_as(Some("bob")));
+}

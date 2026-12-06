@@ -136,7 +136,15 @@ pub async fn prepare_sync_workspace(
 
     if !request.refresh {
         if let Ok(cache_manager) = CacheManager::for_workspace(&request.workspace.root_path) {
-            if let Ok(Some(cache)) = cache_manager.load_for(&cache_inputs) {
+            // Discovered with the same inputs, and by the account that asks
+            // now: after a `gh auth switch` the other account's cache says
+            // nothing about what this one can see.
+            let cached = cache_manager
+                .load_for(&cache_inputs)
+                .ok()
+                .flatten()
+                .filter(|cache| cache.was_discovered_as(auth.username.as_deref()));
+            if let Some(cache) = cached {
                 let discovery_options = orchestrator.to_discovery_options();
                 used_cache = true;
                 cache_age_secs = Some(cache.age_secs());

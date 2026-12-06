@@ -134,6 +134,18 @@ impl DiscoveryCache {
         }
     }
 
+    /// Whether this cache can stand in for a discovery run as `account`.
+    ///
+    /// What a discovery finds depends on who asks, so a cache written under
+    /// one account is not reused under another. Where either side is unknown
+    /// (the login could not be read), the cache is taken as it is.
+    pub fn was_discovered_as(&self, account: Option<&str>) -> bool {
+        match account {
+            Some(account) if !self.username.is_empty() => self.username == account,
+            _ => true,
+        }
+    }
+
     /// Check if this cache is compatible with the current version.
     pub fn is_compatible(&self) -> bool {
         self.version == CACHE_VERSION
