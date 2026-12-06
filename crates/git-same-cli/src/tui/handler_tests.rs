@@ -529,3 +529,32 @@ fn org_edit_keeps_dashboard_data_when_the_active_orgs_did_not_change() {
     assert_eq!(app.orgs, vec!["kept"]);
     assert!(app.last_status_scan.is_some());
 }
+
+#[test]
+fn a_new_workspace_becomes_active_unless_a_sync_is_running() {
+    let created = WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/a-created-ws"));
+
+    // Idle: the first workspace of the reloaded list is taken over.
+    let (mut app, ws) = app_with_active_workspace(&["acme"]);
+    adopt_created_workspaces(&mut app, vec![created.clone(), ws.clone()]);
+    assert_eq!(app.workspaces.len(), 2);
+    assert_eq!(
+        app.active_workspace
+            .as_ref()
+            .map(|active| &active.root_path),
+        Some(&created.root_path)
+    );
+
+    // Syncing: the list is reloaded, the syncing workspace stays active.
+    let (mut app, ws) = app_with_active_workspace(&["acme"]);
+    app.operation_state = running_state(Operation::Sync);
+    adopt_created_workspaces(&mut app, vec![created.clone(), ws.clone()]);
+    assert_eq!(app.workspaces.len(), 2);
+    assert_eq!(
+        app.active_workspace
+            .as_ref()
+            .map(|active| &active.root_path),
+        Some(&ws.root_path),
+        "the sync reports to the active workspace, so it must stay"
+    );
+}

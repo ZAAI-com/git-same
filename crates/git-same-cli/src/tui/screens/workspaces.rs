@@ -69,7 +69,10 @@ pub async fn handle_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSend
             app.workspace_detail_scroll = 0;
         }
         KeyCode::Enter => {
-            if app.workspace_index < num_ws {
+            if leaves_syncing_workspace(app, app.workspace_index) {
+                app.error_message =
+                    Some("Cannot switch workspaces while a sync is running".to_string());
+            } else if app.workspace_index < num_ws {
                 // Select workspace and go to dashboard
                 app.select_workspace(app.workspace_index);
                 app.screen = Screen::Dashboard;
@@ -144,6 +147,23 @@ pub async fn handle_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSend
         }
         _ => {}
     }
+}
+
+/// Whether selecting the workspace at `index` would switch away from one
+/// that is syncing.
+///
+/// A sync reports its progress, its history entry and its `last_synced`
+/// stamp to the active workspace, so the workspace it started on has to stay
+/// active until it is done.
+fn leaves_syncing_workspace(app: &App, index: usize) -> bool {
+    let Some(target) = app.workspaces.get(index) else {
+        return false;
+    };
+    app.sync_in_progress()
+        && app
+            .active_workspace
+            .as_ref()
+            .is_some_and(|active| active.root_path != target.root_path)
 }
 
 /// Whether a running sync is working on this workspace.

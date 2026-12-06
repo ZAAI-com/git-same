@@ -220,16 +220,7 @@ async fn handle_setup_wizard_key(app: &mut App, key: KeyEvent) {
         } else if matches!(setup.outcome, Some(SetupOutcome::Completed)) {
             // Reload workspaces and go to dashboard
             match WorkspaceManager::list() {
-                Ok(workspaces) => {
-                    app.workspaces = workspaces;
-                    if let Some(ws) = app.workspaces.first().cloned() {
-                        app.base_path = Some(ws.expanded_base_path());
-                        app.sync_history = SyncHistoryManager::for_workspace(&ws.root_path)
-                            .and_then(|m| m.load())
-                            .unwrap_or_default();
-                        app.active_workspace = Some(ws);
-                    }
-                }
+                Ok(workspaces) => adopt_created_workspaces(app, workspaces),
                 Err(e) => {
                     app.error_message = Some(format!("Failed to load workspaces: {}", e));
                     app.workspaces.clear();
@@ -250,6 +241,24 @@ async fn handle_setup_wizard_key(app: &mut App, key: KeyEvent) {
                 app.go_back();
             }
         }
+    }
+}
+
+/// Take over the workspaces reloaded after the wizard created one.
+///
+/// The first workspace becomes the active one, except while a sync runs:
+/// that sync reports to the active workspace, so the one it started on stays.
+fn adopt_created_workspaces(app: &mut App, workspaces: Vec<WorkspaceConfig>) {
+    app.workspaces = workspaces;
+    if app.sync_in_progress() && app.active_workspace.is_some() {
+        return;
+    }
+    if let Some(ws) = app.workspaces.first().cloned() {
+        app.base_path = Some(ws.expanded_base_path());
+        app.sync_history = SyncHistoryManager::for_workspace(&ws.root_path)
+            .and_then(|m| m.load())
+            .unwrap_or_default();
+        app.active_workspace = Some(ws);
     }
 }
 

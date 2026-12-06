@@ -378,7 +378,11 @@ impl App {
         }
     }
 
-    /// Whether a sync of the active workspace is discovering or running.
+    /// Whether a sync is discovering or running.
+    ///
+    /// A sync always works on the active workspace: it starts there, and the
+    /// Workspaces screen and the setup wizard keep that workspace active
+    /// until the sync is done.
     pub fn sync_in_progress(&self) -> bool {
         matches!(
             &self.operation_state,
