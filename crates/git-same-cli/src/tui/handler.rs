@@ -561,14 +561,19 @@ fn handle_backend_message(
             if op == Operation::Sync {
                 let now = chrono::Utc::now().to_rfc3339();
                 if let Some(ref mut ws) = app.active_workspace {
-                    ws.last_synced = Some(now.clone());
-                    let _ = WorkspaceManager::save(ws);
+                    // Stamp the workspace as it is on disk now and take that
+                    // over: the copy held here is as old as this session, and
+                    // saving it would undo an edit another process made.
+                    match WorkspaceManager::stamp_last_synced(&ws.root_path, &now) {
+                        Ok(saved) => *ws = saved,
+                        Err(_) => ws.last_synced = Some(now.clone()),
+                    }
                     if let Some(entry) = app
                         .workspaces
                         .iter_mut()
                         .find(|w| w.root_path == ws.root_path)
                     {
-                        entry.last_synced = Some(now.clone());
+                        *entry = ws.clone();
                     }
                 }
 

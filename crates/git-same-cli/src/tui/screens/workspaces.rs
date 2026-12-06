@@ -22,7 +22,9 @@ use crate::banner::render_banner;
 use crate::setup::state::SetupState;
 use crate::tui::app::{App, Screen, WorkspacePane};
 use crate::tui::event::{AppEvent, BackendMessage};
-use git_same_core::config::{Config, SyncMode, WorkspaceConfig, WorkspaceManager};
+use git_same_core::config::{
+    with_config_lock, Config, SyncMode, WorkspaceConfig, WorkspaceManager,
+};
 
 #[cfg(test)]
 static OPEN_WORKSPACE_FOLDER_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -112,7 +114,10 @@ pub async fn handle_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSend
                 let tx = backend_tx.clone();
                 let default_clone = new_default.clone();
                 tokio::spawn(async move {
-                    match Config::save_default_workspace(default_clone.as_deref()) {
+                    let saved = with_config_lock(|| {
+                        Config::save_default_workspace(default_clone.as_deref())
+                    });
+                    match saved {
                         Ok(()) => {
                             let _ = tx.send(AppEvent::Backend(
                                 BackendMessage::DefaultWorkspaceUpdated(default_clone),

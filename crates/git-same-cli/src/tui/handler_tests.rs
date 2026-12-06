@@ -558,3 +558,71 @@ fn a_new_workspace_becomes_active_unless_a_sync_is_running() {
         "the sync reports to the active workspace, so it must stay"
     );
 }
+
+/// Points `GIT_SAME_CONFIG_DIR` at a folder until dropped. A redirected
+/// config also keeps a test away from the real user's control lock.
+struct RedirectedConfig(Option<std::ffi::OsString>);
+
+impl RedirectedConfig {
+    fn to(dir: &std::path::Path) -> Self {
+        let original = std::env::var_os("GIT_SAME_CONFIG_DIR");
+        std::env::set_var("GIT_SAME_CONFIG_DIR", dir);
+        Self(original)
+    }
+}
+
+impl Drop for RedirectedConfig {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(value) => std::env::set_var("GIT_SAME_CONFIG_DIR", value),
+            None => std::env::remove_var("GIT_SAME_CONFIG_DIR"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn sync_completion_keeps_an_org_edit_made_while_the_sync_ran() {
+    use git_same_core::config::WorkspaceStore;
+
+    let _env = crate::test_support::ENV_LOCK.lock().await;
+    let temp = tempfile::tempdir().unwrap();
+    let _config = RedirectedConfig::to(temp.path());
+    let global = temp.path().join("config.toml");
+    std::fs::write(&global, Config::default_toml()).unwrap();
+    let root = temp.path().join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut on_disk = WorkspaceConfig::new_from_root(&root);
+    on_disk.orgs = vec!["acme".to_string()];
+    WorkspaceStore::save_with_registry_config_path(&on_disk, &global).unwrap();
+
+    // The TUI holds the copy it loaded before the sync started.
+    let held = WorkspaceStore::load(&root).unwrap();
+    let mut app = App::new(Config::default(), vec![held.clone()], false);
+    app.active_workspace = Some(held);
+    app.operation_state = running_state(Operation::Sync);
+
+    // Another process adds an org while the sync runs.
+    WorkspaceStore::update(&root, |ws| ws.orgs.push("acme-labs".to_string())).unwrap();
+
+    let (tx, _rx) = unbounded_channel();
+    handle_backend_message(
+        &mut app,
+        BackendMessage::OperationComplete(OpSummary::new()),
+        &tx,
+    );
+
+    let saved = WorkspaceStore::load(&root).unwrap();
+    assert_eq!(
+        saved.orgs,
+        vec!["acme", "acme-labs"],
+        "the finished sync must not undo the edit"
+    );
+    assert!(saved.last_synced.is_some());
+    let active = app.active_workspace.as_ref().unwrap();
+    assert_eq!(
+        active.orgs, saved.orgs,
+        "the TUI takes over what is on disk"
+    );
+    assert_eq!(active.last_synced, saved.last_synced);
+    assert_eq!(app.workspaces[0].orgs, saved.orgs);
+}
