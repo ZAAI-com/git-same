@@ -1,0 +1,78 @@
+crates/git-same-cli/src/commands/sync_cmd.rs
+  s_1d726f93ac8495::t_d362826d3acacc 83-93,95-96,105-107,264-266,272-279
+.claude/CLAUDE.md
+  s_1d726f93ac8495::t_d73af3fbe43fdb 63
+crates/git-same-core/src/operations/sync.rs
+  s_1d726f93ac8495::t_d73af3fbe43fdb 218-220
+crates/git-same-core/src/operations/clone_tests.rs
+  s_1d726f93ac8495::t_12b44b3d42aa83 311-312,316,326-338,347,350
+crates/git-same-app/src/commands.rs
+  s_1d726f93ac8495::t_1fbcf7acf01d8c 358-363
+crates/git-same-core/src/git/shell_tests.rs
+  s_1d726f93ac8495::t_379c2183d5b9fc 257-260,265,590-635
+  s_1d726f93ac8495::t_b091d1ec6bf7b6 636
+toolkit/conductor/setup.sh
+  s_1d726f93ac8495::t_d73af3fbe43fdb 85
+crates/git-same-core/src/setup/mod.rs
+  s_1d726f93ac8495::t_12b44b3d42aa83 11
+  s_1d726f93ac8495::t_ae729c29dc620c 143
+  s_1d726f93ac8495::t_abca5ebba094d0 187
+  s_1d726f93ac8495::t_147c5672f3ca8f 130-134,139-142,144-145,148-158,160
+crates/git-same-app/src/commands_tests.rs
+  s_1d726f93ac8495::t_af1dfe8494057c 379-399
+crates/git-same-cli/src/tui/screens/workspaces_tests.rs
+  s_1d726f93ac8495::t_1ec1b158aa99f4 183-208
+crates/git-same-cli/src/tui/handler_tests.rs
+  s_1d726f93ac8495::t_1ec1b158aa99f4 488-531
+crates/git-same-core/src/monitor/run_tests.rs
+  s_1d726f93ac8495::t_101398e3edbe36 167,230,238,250,254,264,272,280-318,457-492,499
+  s_1d726f93ac8495::t_fe5886eda2f6b6 493-498,500
+crates/git-same-core/src/monitor/socket_handler.rs
+  s_1d726f93ac8495::t_d73af3fbe43fdb 81-84
+crates/git-same-core/src/operations/clone.rs
+  s_1d726f93ac8495::t_d73af3fbe43fdb 209-212
+crates/git-same-core/src/monitor/run.rs
+  s_1d726f93ac8495::t_a6b915a860f6e1 63-103,348-349,367,444,472,474-479,580-582,589,596,857-858,890
+crates/git-same-cli/src/tui/handler.rs
+  s_1d726f93ac8495::t_88bdb2a6c62cff 13,254,268,277-300
+  s_1d726f93ac8495::t_c2dbb2c04d3885 301-302
+crates/git-same-core/src/git/traits.rs
+  s_1d726f93ac8495::t_e722825a218df2 230-231,243-259,547,551,556-560
+crates/git-same-core/src/api/service_tests.rs
+  s_1d726f93ac8495::t_792c73b362ca6b 257-262,272-277,321
+crates/git-same-core/src/git/shell.rs
+  s_1d726f93ac8495::t_e722825a218df2 9-10,27-31,658-661,670,698-719,727
+crates/git-same-core/src/git/traits_tests.rs
+  s_1d726f93ac8495::t_379c2183d5b9fc 297-314
+  s_1d726f93ac8495::t_6d4b003dbbbb79 296
+crates/git-same-core/src/operations/sync_tests.rs
+  s_1d726f93ac8495::t_12b44b3d42aa83 361-362,366,376-388,397,400
+crates/git-same-cli/src/setup/screens/orgs_tests.rs
+  s_1d726f93ac8495::t_1ec1b158aa99f4 231-243
+crates/git-same-cli/src/commands/sync_cmd_tests.rs
+  s_1d726f93ac8495::t_d362826d3acacc 166-176,187
+  s_1d726f93ac8495::t_87de79ed1c43b4 165
+crates/git-same-core/src/setup/mod_tests.rs
+  s_1d726f93ac8495::t_147c5672f3ca8f 172-240
+crates/git-same-cli/src/tui/screens/workspaces.rs
+  s_1d726f93ac8495::t_88bdb2a6c62cff 1,750-758,760
+crates/git-same-cli/src/tui/app.rs
+  s_1d726f93ac8495::t_88bdb2a6c62cff 377,381-389
+  s_1d726f93ac8495::t_c4024af13c7d88 390-391
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0b1319fb83406385b3ac1c1c2c2ebe5e280cd26d",
+  "prompts": {},
+  "sessions": {
+    "s_1d726f93ac8495": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "18b103f2-79bc-429c-b190-ca68c9168738",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
