@@ -351,8 +351,9 @@ where
     let mut job_is_full = false;
     // A `REFRESH_ALL` that arrived while a full scan ran: scan again once it ends.
     let mut rerun_full = false;
-    // Whether the job that ended last was a full scan.
-    let mut last_job_full = false;
+    // Whether a requested flush already went ahead of the full scan that is
+    // due now. Cleared when that full scan starts.
+    let mut flush_jumped = false;
     // Set on shutdown so a running scan stops before its next repo.
     let cancel = Arc::new(AtomicBool::new(false));
 
@@ -367,7 +368,7 @@ where
         let mut config_changed = false;
         let mut rescanned = false;
         let mut flush_due = false;
-        let flush_first = flush_goes_first(last_job_full, requested_at, Instant::now());
+        let flush_first = flush_goes_first(flush_jumped, requested_at, Instant::now());
 
         tokio::select! {
             // Polled in this order. Shutdown and accept only become ready on a
@@ -395,7 +396,6 @@ where
             joined = wait_for_job(&mut job), if !idle => {
                 job = None;
                 let was_full = std::mem::take(&mut job_is_full);
-                last_job_full = was_full;
                 match joined {
                     Ok(JobOutcome::Full { result, took }) => {
                         match result {
@@ -451,6 +451,7 @@ where
             },
             _ = tokio::time::sleep_until(next_full_scan), if idle && !flush_first => {
                 debug!("Safety-net full scan");
+                flush_jumped = false;
                 config_changed = live.reload_if_changed();
                 let config = live.snapshot();
                 let owner_types = owner_types.clone();
@@ -479,6 +480,10 @@ where
                 if requested_at.is_some() && idle =>
             {
                 flush_due = true;
+                // A full scan that is due as well had to wait for this one.
+                if next_full_scan <= Instant::now() {
+                    flush_jumped = true;
+                }
             },
             Some(repo_path) = fs_rx.recv() => {
                 pending.insert(repo_path);
@@ -570,15 +575,16 @@ where
 }
 
 /// Whether a `REFRESH <path>` flush takes the turn ahead of a full scan that
-/// is due as well: only right after a full scan, and only once the request is
-/// overdue.
+/// is due as well: once the request is overdue, and once per full scan.
 ///
-/// A `REFRESH_ALL` during a full scan makes the next one due at once, so a
-/// client that keeps sending them would otherwise hold a requested repo back
-/// for as long as it does. After that one flush the full scan goes first
-/// again, so neither kind can starve the other.
-fn flush_goes_first(last_job_full: bool, requested_at: Option<Instant>, now: Instant) -> bool {
-    last_job_full && requested_at.is_some_and(|at| at <= now)
+/// A client waits for the repo it named, and that rescan is short. It must
+/// not queue behind a full scan that takes seconds, whether the safety-net
+/// timer made it due or a `REFRESH_ALL` that arrived during the last full
+/// scan. `jumped` says that one flush already went ahead of the full scan
+/// that is due now: that scan goes next, so a client that keeps naming repos
+/// cannot hold the full scan back either.
+fn flush_goes_first(jumped: bool, requested_at: Option<Instant>, now: Instant) -> bool {
+    !jumped && requested_at.is_some_and(|at| at <= now)
 }
 
 /// Delay from the end of one full scan to the start of the next: the

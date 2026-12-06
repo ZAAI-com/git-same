@@ -329,19 +329,19 @@ fn a_requested_flush_is_never_pushed_back() {
 }
 
 #[test]
-fn an_overdue_requested_flush_takes_one_turn_after_a_full_scan() {
+fn an_overdue_requested_flush_passes_a_due_full_scan_once() {
     let now = Instant::now();
     let overdue = Some(now - Duration::from_millis(1));
     let later = Some(now + Duration::from_millis(1));
 
-    // A full scan just ended and a `REFRESH <path>` waited through it.
-    assert!(flush_goes_first(true, overdue, now));
-    assert!(flush_goes_first(true, Some(now), now));
-    // That flush was the last job: the full scan that is due goes first.
-    assert!(!flush_goes_first(false, overdue, now));
+    // A `REFRESH <path>` is overdue: it goes ahead of the full scan.
+    assert!(flush_goes_first(false, overdue, now));
+    assert!(flush_goes_first(false, Some(now), now));
+    // One flush already went ahead of this full scan: the scan goes next.
+    assert!(!flush_goes_first(true, overdue, now));
     // Nothing was asked for, or its time has not come yet.
-    assert!(!flush_goes_first(true, None, now));
-    assert!(!flush_goes_first(true, later, now));
+    assert!(!flush_goes_first(false, None, now));
+    assert!(!flush_goes_first(false, later, now));
 }
 
 /// Serializes the tests that install the global `BEFORE_JOB` hook. These
@@ -570,8 +570,7 @@ async fn a_requested_rescan_runs_between_two_full_scans() {
     assert_eq!(client.request("REFRESH_ALL", quick).await.unwrap(), ok);
 
     // The request for the repo is overdue by the time the scan ends, and the
-    // follow-up full scan is due as well. The repo goes first (the rule
-    // itself is `flush_goes_first`; this is the order end to end).
+    // follow-up full scan is due as well. The repo goes first.
     tokio::time::sleep(FS_EVENT_DEBOUNCE * 2).await;
     jobs.release.send(()).unwrap();
     jobs.wait_for(2).await;
@@ -581,6 +580,57 @@ async fn a_requested_rescan_runs_between_two_full_scans() {
     jobs.release.send(()).unwrap();
     jobs.wait_for(3).await;
     assert_eq!(jobs.kinds(), ["full", "flush", "full"]);
+    jobs.release.send(()).unwrap();
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), task)
+        .await
+        .expect("monitor must stop promptly")
+        .unwrap()
+        .unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_requested_rescan_passes_a_due_full_scan_only_once() {
+    use crate::ipc::Reply;
+    let _serial = JOB_HOOK_LOCK.lock().await;
+    let jobs = HeldJobs::install();
+    let (dir, client, stop, task) = start_monitor().await;
+    let quick = std::time::Duration::from_millis(500);
+    let ok = Reply::Answered("OK\n".into());
+    let refresh = |name: &str| {
+        let repo = dir.path().join(name);
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        format!("REFRESH {}", repo.display())
+    };
+
+    // A requested rescan, held open.
+    assert_eq!(client.request(&refresh("one"), quick).await.unwrap(), ok);
+    jobs.wait_for(1).await;
+
+    // While it runs: a second repo is asked for, and a full scan.
+    assert_eq!(client.request(&refresh("two"), quick).await.unwrap(), ok);
+    assert_eq!(client.request("REFRESH_ALL", quick).await.unwrap(), ok);
+
+    // Both are overdue when the first job ends. The repo does not wait for
+    // the full scan, although the job before it was a rescan too.
+    tokio::time::sleep(FS_EVENT_DEBOUNCE * 2).await;
+    jobs.release.send(()).unwrap();
+    jobs.wait_for(2).await;
+    assert_eq!(jobs.kinds(), ["flush", "flush"]);
+
+    // A third repo, overdue as well by the time that rescan ends, does wait:
+    // one rescan per full scan, or a client that keeps asking would hold the
+    // full scan back.
+    assert_eq!(client.request(&refresh("three"), quick).await.unwrap(), ok);
+    tokio::time::sleep(FS_EVENT_DEBOUNCE * 2).await;
+    jobs.release.send(()).unwrap();
+    jobs.wait_for(3).await;
+    assert_eq!(jobs.kinds(), ["flush", "flush", "full"]);
+    jobs.release.send(()).unwrap();
+    jobs.wait_for(4).await;
+    assert_eq!(jobs.kinds(), ["flush", "flush", "full", "flush"]);
     jobs.release.send(()).unwrap();
 
     stop.send(()).unwrap();
