@@ -1,4 +1,4 @@
-//! Backend integration — bridges TUI with existing async command handlers.
+//! Backend integration: bridges TUI with existing async command handlers.
 //!
 //! Provides channel-based progress adapters and spawn functions for operations.
 
@@ -17,7 +17,7 @@ use git_same_core::workflows::sync_workspace::{
     execute_prepared_sync, prepare_sync_workspace, SyncWorkspaceRequest,
 };
 
-use super::app::{App, Operation, OperationState};
+use super::app::{App, Operation};
 use super::event::{AppEvent, BackendMessage};
 
 // -- Progress adapters that send events to the TUI via channels --
@@ -214,18 +214,7 @@ impl SyncProgress for TuiSyncProgress {
 
 /// Start a background status refresh when it cannot conflict with another scan or sync.
 pub(crate) fn try_start_status_refresh(app: &mut App, tx: &UnboundedSender<AppEvent>) -> bool {
-    let sync_active = matches!(
-        &app.operation_state,
-        OperationState::Discovering {
-            operation: Operation::Sync,
-            ..
-        } | OperationState::Running {
-            operation: Operation::Sync,
-            ..
-        }
-    );
-
-    if app.active_workspace.is_none() || app.status_loading || sync_active {
+    if app.active_workspace.is_none() || app.status_loading || app.sync_in_progress() {
         return false;
     }
 

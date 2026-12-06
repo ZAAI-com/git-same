@@ -673,7 +673,7 @@ impl GitOperations for ShellGit {
         }
 
         // An untracked folder holding only ignored files is listed both as
-        // `dir/` and as `dir/file`, so the second call can repeat a file.
+        // `dir/` and as `dir/file`, so the expansion can repeat a file.
         let mut seen = HashSet::new();
         files.retain(|file| seen.insert(file.clone()));
         Ok(files)

@@ -130,7 +130,7 @@ pub fn workspace_with_selected_orgs(state: &SetupState) -> Result<WorkspaceConfi
 /// Only the orgs are written, and onto the workspace as it is on disk now,
 /// not onto the snapshot taken when the picker opened: a sync that finished
 /// meanwhile has stamped `last_synced`, and the app may have changed filters.
-/// A selection left as it was writes nothing at all.
+/// A selection left as it was (in any order) writes nothing at all.
 ///
 /// A changed selection also drops the workspace's discovery cache: it only
 /// holds repos found under the old orgs, so a sync that reused it would never
@@ -145,7 +145,7 @@ fn save_workspace_orgs_at(state: &SetupState, global_config_path: &std::path::Pa
     let unchanged = state
         .edit_workspace
         .as_ref()
-        .is_some_and(|opened| opened.orgs == selected.orgs);
+        .is_some_and(|opened| same_orgs(&opened.orgs, &selected.orgs));
     if unchanged {
         return Ok(());
     }
@@ -153,13 +153,24 @@ fn save_workspace_orgs_at(state: &SetupState, global_config_path: &std::path::Pa
     // A workspace that no longer loads is written from the snapshot.
     let mut current =
         WorkspaceStore::load(&selected.root_path).unwrap_or_else(|_| selected.clone());
-    let orgs_changed = current.orgs != selected.orgs;
+    let orgs_changed = !same_orgs(&current.orgs, &selected.orgs);
     current.orgs = selected.orgs;
     WorkspaceStore::save_with_registry_config_path(&current, global_config_path)?;
     if orgs_changed {
         invalidate_workspace_cache(&current.root_path);
     }
     Ok(())
+}
+
+/// Whether two org lists name the same orgs, in any order.
+///
+/// The picker lists orgs sorted by name, while a hand-edited config can hold
+/// them in any order, so comparing the lists as written would take a
+/// reordering for a change.
+fn same_orgs(left: &[String], right: &[String]) -> bool {
+    let left: std::collections::BTreeSet<&String> = left.iter().collect();
+    let right: std::collections::BTreeSet<&String> = right.iter().collect();
+    left == right
 }
 
 /// Persists the workspace represented by setup state.

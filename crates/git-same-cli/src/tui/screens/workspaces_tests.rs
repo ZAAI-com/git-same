@@ -206,3 +206,52 @@ fn render_shows_a_failed_action() {
     app.error_message = Some("Cannot edit organizations: not logged in".to_string());
     assert!(render_output(&app).contains("Error: Cannot edit organizations: not logged in"));
 }
+
+fn start_sync(app: &mut App) {
+    app.operation_state = crate::tui::app::OperationState::Discovering {
+        operation: crate::tui::app::Operation::Sync,
+        message: "Discovering".to_string(),
+    };
+}
+
+#[tokio::test]
+async fn workspace_key_e_is_refused_while_that_workspace_syncs() {
+    let mut app = build_workspace_app(None);
+    start_sync(&mut app);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+    handle_key(
+        &mut app,
+        KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE),
+        &tx,
+    )
+    .await;
+
+    assert_eq!(app.screen, Screen::Workspaces, "the picker must not open");
+    assert!(app.setup_state.is_none());
+    let message = app.error_message.as_deref().unwrap_or_default();
+    assert!(message.contains("syncing"), "{message}");
+    assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+}
+
+#[test]
+fn only_the_syncing_workspace_is_locked_for_org_edits() {
+    let mut app = build_workspace_app(None);
+    let active = app.active_workspace.clone().unwrap();
+    let other = WorkspaceConfig::new_from_root(std::path::Path::new("/tmp/other-ws"));
+    assert!(!is_being_synced(&app, &active), "no sync is running");
+
+    start_sync(&mut app);
+    assert!(is_being_synced(&app, &active));
+    assert!(
+        !is_being_synced(&app, &other),
+        "a sync only holds the orgs of the active workspace"
+    );
+
+    // A status scan reads the disk, not the org selection.
+    app.operation_state = crate::tui::app::OperationState::Discovering {
+        operation: crate::tui::app::Operation::Status,
+        message: "Scanning".to_string(),
+    };
+    assert!(!is_being_synced(&app, &active));
+}

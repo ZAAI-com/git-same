@@ -126,7 +126,13 @@ pub async fn handle_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSend
         }
         KeyCode::Char('e') if app.workspace_index < num_ws => {
             if let Some(ws) = app.workspaces.get(app.workspace_index).cloned() {
-                start_org_edit(app, ws).await;
+                if is_being_synced(app, &ws) {
+                    app.error_message = Some(
+                        "Cannot edit organizations while this workspace is syncing".to_string(),
+                    );
+                } else {
+                    start_org_edit(app, ws).await;
+                }
             }
         }
         KeyCode::Char('f') if app.workspace_index < num_ws => {
@@ -138,6 +144,19 @@ pub async fn handle_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSend
         }
         _ => {}
     }
+}
+
+/// Whether a running sync is working on this workspace.
+///
+/// That sync holds the orgs it started with: it would finish on the old
+/// selection, and its discovery result would put a deselected org back on the
+/// dashboard and into the discovery cache after the edit had cleared both.
+fn is_being_synced(app: &App, ws: &WorkspaceConfig) -> bool {
+    app.sync_in_progress()
+        && app
+            .active_workspace
+            .as_ref()
+            .is_some_and(|active| active.root_path == ws.root_path)
 }
 
 /// Authenticate against the workspace's provider and open the org picker for it.

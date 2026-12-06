@@ -23,16 +23,7 @@ pub async fn handle_event(app: &mut App, event: AppEvent, backend_tx: &Unbounded
         AppEvent::Terminal(key) => handle_key(app, key, backend_tx).await,
         AppEvent::Backend(msg) => handle_backend_message(app, msg, backend_tx),
         AppEvent::Tick => {
-            let sync_in_progress = matches!(
-                &app.operation_state,
-                OperationState::Discovering {
-                    operation: Operation::Sync,
-                    ..
-                } | OperationState::Running {
-                    operation: Operation::Sync,
-                    ..
-                }
-            );
+            let sync_in_progress = app.sync_in_progress();
 
             // Keep operation animations active even when their UI is hidden.
             if sync_in_progress || app.status_loading {

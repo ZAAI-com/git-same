@@ -599,7 +599,7 @@ fn test_split_ignored_entries_never_drops_a_file_for_its_own_name() {
 }
 
 #[test]
-fn test_batch_by_bytes_keeps_every_run_within_the_budget() {
+fn test_batch_by_bytes_fills_runs_to_the_budget_and_isolates_oversized_items() {
     // Each item costs its length plus one separator.
     let items = skip(&["aaaa", "bbbb", "cc", "dddddddddddd", "e"]);
     let batches = batch_by_bytes(&items, 10);

@@ -378,6 +378,20 @@ impl App {
         }
     }
 
+    /// Whether a sync of the active workspace is discovering or running.
+    pub fn sync_in_progress(&self) -> bool {
+        matches!(
+            &self.operation_state,
+            OperationState::Discovering {
+                operation: Operation::Sync,
+                ..
+            } | OperationState::Running {
+                operation: Operation::Sync,
+                ..
+            }
+        )
+    }
+
     /// Drop what was discovered and scanned for the active workspace. Used
     /// when the workspace is switched or its orgs change, so the dashboard
     /// never shows repos of another workspace or of a deselected org.

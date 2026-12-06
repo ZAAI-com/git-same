@@ -238,3 +238,27 @@ fn save_workspace_orgs_writes_nothing_when_the_selection_is_unchanged() {
     assert_eq!(WorkspaceStore::load(&root).unwrap().orgs, vec!["other"]);
     assert!(cache.exists(), "nothing changed, so the cache stays");
 }
+
+#[test]
+fn save_workspace_orgs_ignores_the_order_of_an_unchanged_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut ws, global) = saved_workspace(tmp.path());
+    let root = ws.root_path.clone();
+    // Written by hand, so not in the picker's alphabetical order.
+    ws.orgs = vec!["zeta".to_string(), "alpha".to_string()];
+    WorkspaceStore::save_with_registry_config_path(&ws, &global).unwrap();
+    let cache = write_cache_file(&root);
+
+    let mut state = SetupState::for_org_edit(ws, "token".to_string(), None);
+    state.apply_discovered_orgs(vec![discovered("alpha"), discovered("zeta")]);
+    assert_eq!(state.selected_orgs(), vec!["alpha", "zeta"]);
+
+    save_workspace_orgs_at(&state, &global).unwrap();
+
+    assert_eq!(
+        WorkspaceStore::load(&root).unwrap().orgs,
+        vec!["zeta", "alpha"],
+        "an unchanged selection must not rewrite the config"
+    );
+    assert!(cache.exists(), "the same orgs keep their discovery cache");
+}
