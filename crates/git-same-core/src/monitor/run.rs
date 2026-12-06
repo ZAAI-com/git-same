@@ -274,7 +274,7 @@ where
         // periodic scan retry.
         Err(e) if managed => {
             error!(error = %e, "Initial scan failed; retrying on the next full scan");
-            FinderStatus::new(pid, chrono::Utc::now().to_rfc3339())
+            FinderStatus::new(pid, crate::timestamp::now_rfc3339())
         }
         Err(e) => return Err(e),
     };

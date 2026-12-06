@@ -240,7 +240,7 @@ impl<'a> Installer<'a> {
             source_binary: staged.source.source_binary.clone(),
             binary_version: version.to_string(),
             binary_sha256: staged.sha256.clone(),
-            installed_at: chrono::Utc::now().to_rfc3339(),
+            installed_at: crate::timestamp::now_rfc3339(),
             source_stamp: file_stamp(&staged.source.copy_from),
         }
         .save(&self.paths.install_record)?;

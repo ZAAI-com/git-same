@@ -681,7 +681,7 @@ pub async fn start_sync(
     // done at this point, so a stamp that fails (a busy config lock, a
     // workspace removed meanwhile) is logged and does not fail it. Blocking:
     // the write waits for the config lock.
-    let finished_at = chrono::Utc::now().to_rfc3339();
+    let finished_at = git_same_core::timestamp::now_rfc3339();
     let root = workspace.root_path.clone();
     let stamped = tokio::task::spawn_blocking(move || {
         WorkspaceManager::stamp_last_synced(&root, &finished_at).map_err(error_string)
@@ -1546,7 +1546,7 @@ pub(crate) fn read_status_snapshot_with(ipc: &IpcConfig) -> Result<StatusSnapsho
     let modified = fs::metadata(&status_path)
         .ok()
         .and_then(|meta| meta.modified().ok());
-    let updated_at = modified.map(system_time_to_rfc3339);
+    let updated_at = modified.and_then(system_time_to_rfc3339);
     let stale_by_age = modified
         .map(|modified| {
             modified
@@ -1641,9 +1641,11 @@ fn clean_string_list(values: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-fn system_time_to_rfc3339(time: SystemTime) -> String {
-    let datetime: chrono::DateTime<chrono::Utc> = time.into();
-    datetime.to_rfc3339()
+/// `None` for a time outside jiff's range (beyond the years -9999..=9999).
+fn system_time_to_rfc3339(time: SystemTime) -> Option<String> {
+    jiff::Timestamp::try_from(time)
+        .ok()
+        .map(git_same_core::timestamp::rfc3339)
 }
 
 fn error_string(error: impl std::fmt::Display) -> String {

@@ -49,21 +49,25 @@ pub fn parse_link_header(link: &str) -> Option<String> {
 /// Format a Unix timestamp as a human-readable reset time string.
 fn format_reset_time(reset_timestamp: &str) -> String {
     if let Ok(secs) = reset_timestamp.parse::<i64>() {
-        if let Some(dt) = chrono::DateTime::from_timestamp(secs, 0) {
-            let wait = dt.signed_duration_since(chrono::Utc::now());
-            let mins = wait.num_minutes();
-            let secs_rem = wait.num_seconds() % 60;
+        if let Ok(reset_at) = jiff::Timestamp::from_second(secs) {
+            let wait = reset_at.duration_since(jiff::Timestamp::now());
+            let mins = wait.as_mins();
+            let secs_rem = wait.as_secs() % 60;
             return if mins > 0 {
                 format!(
                     "{} (resets in {}m {}s)",
-                    dt.format("%H:%M:%S UTC"),
+                    reset_at.strftime("%H:%M:%S UTC"),
                     mins,
                     secs_rem
                 )
             } else if secs_rem > 0 {
-                format!("{} (resets in {}s)", dt.format("%H:%M:%S UTC"), secs_rem)
+                format!(
+                    "{} (resets in {}s)",
+                    reset_at.strftime("%H:%M:%S UTC"),
+                    secs_rem
+                )
             } else {
-                format!("{} (resets now)", dt.format("%H:%M:%S UTC"))
+                format!("{} (resets now)", reset_at.strftime("%H:%M:%S UTC"))
             };
         }
     }

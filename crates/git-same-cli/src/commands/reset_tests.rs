@@ -1,4 +1,6 @@
 use super::*;
+use git_same_core::timestamp::rfc3339;
+use jiff::{SignedDuration, Timestamp};
 
 #[test]
 fn test_reset_target_is_empty_when_nothing_exists() {
@@ -38,13 +40,13 @@ fn test_reset_target_not_empty_with_workspaces() {
 
 #[test]
 fn test_humanize_timestamp_hours() {
-    let ts = (Utc::now() - chrono::Duration::hours(3)).to_rfc3339();
+    let ts = rfc3339(Timestamp::now() - SignedDuration::from_hours(3));
     assert_eq!(humanize_timestamp(&ts), "3h ago");
 }
 
 #[test]
 fn test_humanize_timestamp_days() {
-    let ts = (Utc::now() - chrono::Duration::days(5)).to_rfc3339();
+    let ts = rfc3339(Timestamp::now() - SignedDuration::from_hours(5 * 24));
     assert_eq!(humanize_timestamp(&ts), "5d ago");
 }
 
@@ -55,7 +57,7 @@ fn test_humanize_timestamp_invalid() {
 
 #[test]
 fn test_humanize_timestamp_just_now() {
-    let ts = Utc::now().to_rfc3339();
+    let ts = rfc3339(Timestamp::now());
     assert_eq!(humanize_timestamp(&ts), "just now");
 }
 

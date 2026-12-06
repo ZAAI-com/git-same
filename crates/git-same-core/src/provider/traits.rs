@@ -56,7 +56,7 @@ impl RateLimitInfo {
     /// Returns the number of seconds until the rate limit resets.
     pub fn seconds_until_reset(&self) -> Option<i64> {
         self.reset_at.map(|reset| {
-            let now = chrono::Utc::now().timestamp();
+            let now = jiff::Timestamp::now().as_second();
             (reset - now).max(0)
         })
     }

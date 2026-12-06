@@ -128,7 +128,7 @@ impl RuntimeGuard {
             start_identity: process::start_identity(pid),
             executable: std::env::current_exe().unwrap_or_default(),
             mode,
-            started_at: chrono::Utc::now().to_rfc3339(),
+            started_at: crate::timestamp::now_rfc3339(),
         };
         let identity_path = ipc.runtime_identity_path();
         let json = serde_json::to_vec_pretty(&identity)

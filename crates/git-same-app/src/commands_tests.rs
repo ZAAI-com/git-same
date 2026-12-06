@@ -48,7 +48,7 @@ impl TestDir {
             "git-same-app-{}-{}-{}",
             name,
             std::process::id(),
-            chrono::Utc::now().timestamp_nanos_opt().unwrap()
+            jiff::Timestamp::now().as_nanosecond()
         );
         let path = std::env::temp_dir().join(unique);
         std::fs::create_dir_all(&path).unwrap();
@@ -173,7 +173,7 @@ fn read_status_snapshot_freshness_does_not_depend_on_the_monitor_process() {
     };
     ipc.ensure_dir().unwrap();
 
-    let mut stale_status = FinderStatus::new(u32::MAX, chrono::Utc::now().to_rfc3339());
+    let mut stale_status = FinderStatus::new(u32::MAX, git_same_core::timestamp::now_rfc3339());
     stale_status.repos = Vec::new();
     StatusFileWriter::new(ipc.status_file_path())
         .write(&stale_status)
@@ -206,7 +206,7 @@ fn read_status_snapshot_removes_a_status_symlink_and_reports_absent() {
     // location (the app-group container). Following it would re-trigger the
     // cross-app TCC prompt.
     let external_target = temp.path().join("container-status.json");
-    let mut external = FinderStatus::new(4242, chrono::Utc::now().to_rfc3339());
+    let mut external = FinderStatus::new(4242, git_same_core::timestamp::now_rfc3339());
     external.repos = Vec::new();
     StatusFileWriter::new(external_target.clone())
         .write(&external)

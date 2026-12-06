@@ -49,7 +49,7 @@ fn test_parse_link_header_complex() {
 
 #[test]
 fn test_format_reset_time_future() {
-    let future = (chrono::Utc::now() + chrono::Duration::minutes(5)).timestamp();
+    let future = (jiff::Timestamp::now() + jiff::SignedDuration::from_mins(5)).as_second();
     let result = format_reset_time(&future.to_string());
     assert!(result.contains("UTC"));
     assert!(result.contains("resets in"));

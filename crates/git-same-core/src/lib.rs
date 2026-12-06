@@ -31,6 +31,7 @@ pub mod output;
 pub mod progress;
 pub mod provider;
 pub mod setup;
+pub mod timestamp;
 pub mod types;
 pub mod workflows;
 

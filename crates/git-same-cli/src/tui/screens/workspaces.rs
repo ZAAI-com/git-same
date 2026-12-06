@@ -3,7 +3,6 @@
 //! Left sidebar lists all workspaces plus a "Create New Workspace" entry.
 //! Right panel shows detail for the selected workspace or a create prompt.
 
-use chrono::{DateTime, Utc};
 use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -671,18 +670,19 @@ fn format_last_synced(raw: Option<&str>) -> (String, Option<String>) {
         return ("never".to_string(), None);
     };
 
-    match DateTime::parse_from_rfc3339(raw) {
-        Ok(dt) => {
-            let absolute = dt.format("%Y-%m-%d %H:%M:%S").to_string();
-            let duration = Utc::now().signed_duration_since(dt);
-            let relative = if duration.num_days() > 30 {
-                format!("about {}mo ago", duration.num_days() / 30)
-            } else if duration.num_days() > 0 {
-                format!("about {}d ago", duration.num_days())
-            } else if duration.num_hours() > 0 {
-                format!("about {}h ago", duration.num_hours())
-            } else if duration.num_minutes() > 0 {
-                format!("about {} min ago", duration.num_minutes())
+    match raw.parse::<jiff::Timestamp>() {
+        Ok(stamp) => {
+            let absolute = stamp.strftime("%Y-%m-%d %H:%M:%S").to_string();
+            let elapsed = jiff::Timestamp::now().duration_since(stamp);
+            let days = elapsed.as_hours() / 24;
+            let relative = if days > 30 {
+                format!("about {}mo ago", days / 30)
+            } else if days > 0 {
+                format!("about {}d ago", days)
+            } else if elapsed.as_hours() > 0 {
+                format!("about {}h ago", elapsed.as_hours())
+            } else if elapsed.as_mins() > 0 {
+                format!("about {} min ago", elapsed.as_mins())
             } else {
                 "just now".to_string()
             };

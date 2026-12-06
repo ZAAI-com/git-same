@@ -58,7 +58,7 @@ async fn refresh_fails_when_a_scanned_monitor_has_no_socket() {
     git_same_core::ipc::StatusFileWriter::new(ipc.status_file_path())
         .write(&FinderStatus::new(
             running.identity().pid,
-            chrono::Utc::now().to_rfc3339(),
+            git_same_core::timestamp::now_rfc3339(),
         ))
         .unwrap();
 

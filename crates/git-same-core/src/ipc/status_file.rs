@@ -352,7 +352,9 @@ fn ensure_one_symlink(legacy_path: &Path, target_path: &Path) -> Result<(), AppE
 #[cfg(target_os = "macos")]
 fn aside_path(path: &Path) -> PathBuf {
     use std::ffi::OsString;
-    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+    let stamp = jiff::Timestamp::now()
+        .strftime("%Y%m%dT%H%M%SZ")
+        .to_string();
     let mut name = OsString::from(path.as_os_str());
     name.push(format!(".user-saved-{}", stamp));
     PathBuf::from(name)

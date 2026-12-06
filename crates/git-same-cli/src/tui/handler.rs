@@ -733,7 +733,7 @@ fn handle_backend_message(
 
             // Update last_synced after a successful sync
             if op == Operation::Sync {
-                let now = chrono::Utc::now().to_rfc3339();
+                let now = git_same_core::timestamp::now_rfc3339();
                 if let Some(ref mut ws) = app.active_workspace {
                     // Shown at once. The write to disk waits for the config
                     // lock, so it runs in the background and answers with

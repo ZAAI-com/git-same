@@ -26,7 +26,7 @@ pub fn rescan_and_merge(
         status.repos.retain(|r| r.path != canonical);
         let removed = status.repos.len() != before;
         if removed {
-            status.timestamp = chrono::Utc::now().to_rfc3339();
+            status.timestamp = crate::timestamp::now_rfc3339();
         }
         return removed;
     }
@@ -42,7 +42,7 @@ pub fn rescan_and_merge(
     } else {
         status.repos.push(new_entry);
     }
-    status.timestamp = chrono::Utc::now().to_rfc3339();
+    status.timestamp = crate::timestamp::now_rfc3339();
     true
 }
 

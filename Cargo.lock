@@ -510,10 +510,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -1595,7 +1593,6 @@ name = "git-same"
 version = "3.4.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "clap_complete",
  "clap_mangen",
@@ -1603,6 +1600,7 @@ dependencies = [
  "crossterm",
  "git-same-core",
  "indicatif",
+ "jiff 1.1.0",
  "ratatui",
  "serde",
  "serde_json",
@@ -1620,8 +1618,8 @@ name = "git-same-app"
 version = "3.4.0"
 dependencies = [
  "anyhow",
- "chrono",
  "git-same-core",
+ "jiff 1.1.0",
  "notify",
  "serde",
  "serde_json",
@@ -1642,10 +1640,10 @@ version = "3.4.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "chrono",
  "console",
  "directories",
  "indicatif",
+ "jiff 1.1.0",
  "libc",
  "mockito",
  "notify",

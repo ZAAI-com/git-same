@@ -3,7 +3,7 @@
 //! These types represent the data structures returned by Git hosting provider APIs
 //! and used internally for clone/sync planning.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// A GitHub/GitLab/Bitbucket organization.
@@ -55,7 +55,7 @@ pub struct Repo {
     pub fork: bool,
     /// When the repository was last pushed to
     #[serde(default)]
-    pub pushed_at: Option<DateTime<Utc>>,
+    pub pushed_at: Option<Timestamp>,
     /// Optional description
     #[serde(default)]
     pub description: Option<String>,

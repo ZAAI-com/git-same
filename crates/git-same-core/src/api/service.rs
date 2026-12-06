@@ -99,7 +99,7 @@ impl<'a> RepoScanService<'a> {
     ///
     /// Used by: monitor loop, REFRESH_ALL socket command.
     pub fn scan_all(&self, pid: u32) -> Result<FinderStatus> {
-        let timestamp = chrono::Utc::now().to_rfc3339();
+        let timestamp = crate::timestamp::now_rfc3339();
         let mut status = FinderStatus::new(pid, timestamp);
 
         for ws_path in &self.config.workspaces {

@@ -1262,8 +1262,8 @@ fn render_sync_history_overlay(app: &App, frame: &mut Frame, area: Rect) {
         .rev()
         .map(|entry| {
             // Parse and format timestamp
-            let time_str = if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&entry.timestamp) {
-                dt.format("%b %d, %H:%M").to_string()
+            let time_str = if let Ok(stamp) = entry.timestamp.parse::<jiff::Timestamp>() {
+                stamp.strftime("%b %d, %H:%M").to_string()
             } else {
                 "unknown".to_string()
             };

@@ -282,7 +282,7 @@ pub async fn run(args: &SyncCmdArgs, config: &Config, output: &Output) -> Result
     // Stamp last_synced onto the workspace as it is on disk now. The copy
     // this sync started with can be minutes old, and writing it back would
     // undo an org or filter edit made in the meantime.
-    let finished_at = chrono::Utc::now().to_rfc3339();
+    let finished_at = git_same_core::timestamp::now_rfc3339();
     if let Err(e) = WorkspaceManager::stamp_last_synced(&workspace.root_path, &finished_at) {
         output.verbose(&format!("Warning: Failed to update last_synced: {}", e));
     }

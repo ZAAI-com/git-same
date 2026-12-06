@@ -4,7 +4,6 @@
 //! Supports interactive scope selection or `--force` for scripting.
 
 use crate::cli::ResetArgs;
-use chrono::{DateTime, Utc};
 use git_same_core::config::{with_config_lock, Config, WorkspaceConfig, WorkspaceManager};
 use git_same_core::errors::{AppError, Result};
 use git_same_core::output::Output;
@@ -432,24 +431,21 @@ fn confirm(prompt: &str) -> Result<bool> {
 
 /// Humanize an ISO 8601 timestamp to a relative string like "2h ago".
 fn humanize_timestamp(ts: &str) -> String {
-    let parsed = ts
-        .parse::<DateTime<Utc>>()
-        .or_else(|_| DateTime::parse_from_rfc3339(ts).map(|dt| dt.with_timezone(&Utc)));
-
-    let Ok(dt) = parsed else {
+    let Ok(stamp) = ts.parse::<jiff::Timestamp>() else {
         return ts.to_string();
     };
 
-    let duration = Utc::now().signed_duration_since(dt);
+    let elapsed = jiff::Timestamp::now().duration_since(stamp);
+    let days = elapsed.as_hours() / 24;
 
-    if duration.num_days() > 30 {
-        format!("{}mo ago", duration.num_days() / 30)
-    } else if duration.num_days() > 0 {
-        format!("{}d ago", duration.num_days())
-    } else if duration.num_hours() > 0 {
-        format!("{}h ago", duration.num_hours())
-    } else if duration.num_minutes() > 0 {
-        format!("{}m ago", duration.num_minutes())
+    if days > 30 {
+        format!("{}mo ago", days / 30)
+    } else if days > 0 {
+        format!("{}d ago", days)
+    } else if elapsed.as_hours() > 0 {
+        format!("{}h ago", elapsed.as_hours())
+    } else if elapsed.as_mins() > 0 {
+        format!("{}m ago", elapsed.as_mins())
     } else {
         "just now".to_string()
     }

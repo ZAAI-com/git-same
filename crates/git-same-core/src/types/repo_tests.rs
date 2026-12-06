@@ -99,6 +99,20 @@ fn test_repo_serialization() {
 }
 
 #[test]
+fn test_repo_pushed_at_round_trips_the_chrono_era_format() {
+    // GitHub's API and caches written by chrono-based builds use `...Z`.
+    let mut value = serde_json::to_value(Repo::test("gisa", "user")).unwrap();
+    value["pushed_at"] = serde_json::json!("2024-01-15T10:30:00Z");
+
+    let repo: Repo = serde_json::from_value(value).unwrap();
+    let pushed_at = repo.pushed_at.unwrap();
+    assert_eq!(pushed_at, "2024-01-15T10:30:00Z".parse().unwrap());
+
+    let json = serde_json::to_value(&repo).unwrap();
+    assert_eq!(json["pushed_at"], "2024-01-15T10:30:00Z");
+}
+
+#[test]
 fn test_org_serialization() {
     let org = Org::new("rust-lang", 1234);
     let json = serde_json::to_string(&org).unwrap();
