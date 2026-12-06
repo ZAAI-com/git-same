@@ -321,3 +321,59 @@ fn ui_config_missing_section_uses_default() {
     let cfg = Config::parse("concurrency = 4").unwrap();
     assert!(cfg.ui.custom_folder_icon);
 }
+
+#[test]
+fn create_default_if_missing_creates_the_config_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("git-same");
+    let _config = crate::test_support::RedirectedConfigDir::to(&dir);
+
+    assert!(Config::create_default_if_missing().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("config.toml")).unwrap(),
+        Config::default_toml()
+    );
+    assert!(!Config::create_default_if_missing().unwrap());
+}
+
+#[test]
+fn create_default_if_missing_leaves_an_existing_config_alone() {
+    let temp = tempfile::tempdir().unwrap();
+    let _config = crate::test_support::RedirectedConfigDir::to(temp.path());
+    let path = temp.path().join("config.toml");
+    std::fs::write(&path, "concurrency = 8\n").unwrap();
+
+    assert!(!Config::create_default_if_missing().unwrap());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "concurrency = 8\n");
+    assert!(
+        !temp.path().join("config.lock").exists(),
+        "an existing config needs no lock"
+    );
+}
+
+#[test]
+fn create_default_if_missing_waits_for_another_writer() {
+    let temp = tempfile::tempdir().unwrap();
+    let _config = crate::test_support::RedirectedConfigDir::to(temp.path());
+    let lock_path = temp.path().join("config.lock");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .unwrap();
+    held.lock().unwrap();
+    // The other writer creates a config of its own before it lets go.
+    let path = temp.path().join("config.toml");
+    let writer_path = path.clone();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::fs::write(&writer_path, "concurrency = 8\n").unwrap();
+        drop(held);
+    });
+
+    assert!(!Config::create_default_if_missing().unwrap());
+    writer.join().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "concurrency = 8\n");
+}

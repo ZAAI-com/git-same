@@ -582,34 +582,12 @@ fn a_new_workspace_becomes_active_unless_a_sync_is_running() {
     assert_eq!(app.orgs, vec!["acme"], "and so does what it discovered");
 }
 
-/// Points `GIT_SAME_CONFIG_DIR` at a folder until dropped. A redirected
-/// config also keeps a test away from the real user's control lock.
-struct RedirectedConfig(Option<std::ffi::OsString>);
-
-impl RedirectedConfig {
-    fn to(dir: &std::path::Path) -> Self {
-        let original = std::env::var_os("GIT_SAME_CONFIG_DIR");
-        std::env::set_var("GIT_SAME_CONFIG_DIR", dir);
-        Self(original)
-    }
-}
-
-impl Drop for RedirectedConfig {
-    fn drop(&mut self) {
-        match self.0.take() {
-            Some(value) => std::env::set_var("GIT_SAME_CONFIG_DIR", value),
-            None => std::env::remove_var("GIT_SAME_CONFIG_DIR"),
-        }
-    }
-}
-
 #[tokio::test]
 async fn sync_completion_keeps_an_org_edit_made_while_the_sync_ran() {
     use git_same_core::config::WorkspaceStore;
 
-    let _env = crate::test_support::ENV_LOCK.lock().await;
     let temp = tempfile::tempdir().unwrap();
-    let _config = RedirectedConfig::to(temp.path());
+    let _config = crate::test_support::RedirectedConfig::to(temp.path()).await;
     let global = temp.path().join("config.toml");
     std::fs::write(&global, Config::default_toml()).unwrap();
     let root = temp.path().join("ws");

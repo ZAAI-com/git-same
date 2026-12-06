@@ -111,6 +111,7 @@ fn test_display_detailed_targets_config_only() {
 #[test]
 fn failed_precondition_keeps_the_global_config() {
     let dir = tempfile::tempdir().unwrap();
+    let _default = crate::test_support::RedirectedConfig::blocking_to(dir.path());
     let config = dir.path().join("config.toml");
     std::fs::write(&config, "concurrency = 4\n").unwrap();
     let target = ResetTarget {
@@ -130,6 +131,44 @@ fn failed_precondition_keeps_the_global_config() {
         std::fs::read_to_string(config).unwrap(),
         "concurrency = 4\n"
     );
+    assert!(
+        !dir.path().join("config.lock").exists(),
+        "a reset that stops at its precondition never takes the config lock"
+    );
+}
+
+#[test]
+fn reset_waits_for_another_config_writer_and_keeps_the_lock_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let _default = crate::test_support::RedirectedConfig::blocking_to(dir.path());
+    let config = dir.path().join("config.toml");
+    std::fs::write(&config, "concurrency = 4\n").unwrap();
+    let target = ResetTarget {
+        config_dir: dir.path().to_path_buf(),
+        config_file: Some(config.clone()),
+        workspaces: Vec::new(),
+    };
+    let output = Output::new(git_same_core::output::Verbosity::Quiet, false);
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.path().join("config.lock"))
+        .unwrap();
+    held.lock().unwrap();
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+    });
+
+    let started = std::time::Instant::now();
+    execute_reset_with_precondition(&ResetScope::ConfigOnly, &target, &output, &|| Ok(())).unwrap();
+
+    assert!(started.elapsed() >= std::time::Duration::from_millis(200));
+    assert!(!config.exists());
+    assert!(dir.path().join("config.lock").exists());
+    releaser.join().unwrap();
 }
 
 #[cfg(target_os = "macos")]

@@ -64,19 +64,21 @@ pub fn run(args: &ScanArgs, config_path: Option<&Path>, output: &Output) -> Resu
 
             if args.register {
                 match WorkspaceStore::load(ws_root) {
-                    Ok(ws) => {
-                        let save_result = match config_path {
-                            Some(path) => WorkspaceStore::save_with_registry_config_path(&ws, path),
-                            // The default config is shared with the app and the
-                            // monitor commands; an explicit one is the caller's own.
-                            // Loaded again inside the lock: the copy from above
-                            // can be older than a sync stamp or an edit that was
-                            // saved while this command waited for the lock.
-                            None => with_config_lock(|| {
-                                let current = WorkspaceStore::load(ws_root)?;
-                                WorkspaceStore::save(&current)
-                            }),
-                        };
+                    Ok(_) => {
+                        // The workspace config is shared with every other host,
+                        // also when the registry is the caller's own `--config`.
+                        // Loaded again inside the lock: a copy loaded before it
+                        // can be older than a sync stamp or an edit that was
+                        // saved while this command waited for the lock.
+                        let save_result = with_config_lock(|| {
+                            let current = WorkspaceStore::load(ws_root)?;
+                            match config_path {
+                                Some(path) => {
+                                    WorkspaceStore::save_with_registry_config_path(&current, path)
+                                }
+                                None => WorkspaceStore::save(&current),
+                            }
+                        });
                         match save_result {
                             Ok(()) => {
                                 output.success(&format!("    Registered: {}", tilde));

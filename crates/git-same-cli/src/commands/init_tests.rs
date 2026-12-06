@@ -90,6 +90,40 @@ async fn test_init_creates_parent_dirs() {
     assert!(config_path.exists());
 }
 
+#[tokio::test]
+async fn test_init_force_on_the_default_path_overwrites_under_the_config_lock() {
+    let temp = TempDir::new().unwrap();
+    let dir = temp.path().join("git-same");
+    let _config = crate::test_support::RedirectedConfig::to(&dir).await;
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.toml"), "concurrency = 8\n").unwrap();
+
+    let refused = run(
+        &InitArgs {
+            force: false,
+            path: None,
+        },
+        &quiet_output(),
+    )
+    .await;
+    assert!(refused.is_err());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("config.toml")).unwrap(),
+        "concurrency = 8\n"
+    );
+
+    let args = InitArgs {
+        force: true,
+        path: None,
+    };
+    run(&args, &quiet_output()).await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("config.toml")).unwrap(),
+        Config::default_toml()
+    );
+    assert!(dir.join("config.lock").exists());
+}
+
 #[test]
 fn test_display_check_results_no_panic() {
     let results = vec![

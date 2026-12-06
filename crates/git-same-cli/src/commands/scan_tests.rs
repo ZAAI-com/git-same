@@ -76,6 +76,8 @@ fn scan_ignores_symlinked_directories() {
 #[test]
 fn run_register_with_custom_config_path_updates_registry() {
     let temp = tempfile::tempdir().unwrap();
+    // The registration takes the config lock of the default config dir.
+    let _config = crate::test_support::RedirectedConfig::blocking_to(&temp.path().join("default"));
     let scan_root = temp.path().join("scan-root");
     let ws_root = scan_root.join("team").join("project");
     let dot_dir = ws_root.join(".git-same");
@@ -111,6 +113,64 @@ fn run_register_with_custom_config_path_updates_registry() {
         "Unexpected registered workspace path: {}",
         cfg.workspaces[0]
     );
+    assert!(temp.path().join("default").join("config.lock").exists());
+}
+
+#[test]
+fn register_with_custom_config_keeps_an_edit_saved_while_it_waited() {
+    use git_same_core::config::{config_lock_path, WorkspaceStore};
+
+    let temp = tempfile::tempdir().unwrap();
+    let default_dir = temp.path().join("default");
+    let _config = crate::test_support::RedirectedConfig::blocking_to(&default_dir);
+    let scan_root = temp.path().join("scan-root");
+    let ws_root = scan_root.join("team").join("project");
+    let dot_dir = ws_root.join(".git-same");
+    std::fs::create_dir_all(&dot_dir).unwrap();
+    std::fs::write(
+        dot_dir.join("config.toml"),
+        "[provider]\nkind = \"github\"\n",
+    )
+    .unwrap();
+    let custom_config_path = temp.path().join("custom-config.toml");
+    std::fs::write(
+        &custom_config_path,
+        git_same_core::config::Config::default_toml(),
+    )
+    .unwrap();
+
+    // Another writer holds the config lock while the scan runs.
+    std::fs::create_dir_all(&default_dir).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(config_lock_path(&default_dir.join("config.toml")))
+        .unwrap();
+    held.lock().unwrap();
+    let registry = custom_config_path.clone();
+    let scanner = std::thread::spawn(move || {
+        let args = crate::cli::ScanArgs {
+            path: Some(scan_root),
+            depth: 5,
+            register: true,
+        };
+        run(
+            &args,
+            Some(&registry),
+            &git_same_core::output::Output::quiet(),
+        )
+    });
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    // That writer saves an edit, then lets go.
+    WorkspaceStore::update(&ws_root, |ws| ws.orgs = vec!["acme".to_string()]).unwrap();
+    drop(held);
+
+    assert_eq!(scanner.join().unwrap().unwrap(), 1);
+    assert_eq!(WorkspaceStore::load(&ws_root).unwrap().orgs, vec!["acme"]);
+    let cfg = git_same_core::config::Config::load_from(&custom_config_path).unwrap();
+    assert_eq!(cfg.workspaces.len(), 1);
 }
 
 #[test]

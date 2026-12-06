@@ -73,34 +73,12 @@ async fn main() -> ExitCode {
                 // Auto-create default config if it doesn't exist
                 let mut config_was_created = false;
                 if cli.config.is_none() {
-                    let default_path = match Config::default_path() {
-                        Ok(path) => path,
+                    match Config::create_default_if_missing() {
+                        Ok(created) => config_was_created = created,
                         Err(e) => {
-                            eprintln!("Failed to determine default config path: {}", e);
+                            eprintln!("{}", e);
                             return ExitCode::from(2);
                         }
-                    };
-
-                    if !default_path.exists() {
-                        if let Some(parent) = default_path.parent() {
-                            if let Err(e) = std::fs::create_dir_all(parent) {
-                                eprintln!(
-                                    "Failed to create config directory '{}': {}",
-                                    parent.display(),
-                                    e
-                                );
-                                return ExitCode::from(2);
-                            }
-                        }
-                        if let Err(e) = std::fs::write(&default_path, Config::default_toml()) {
-                            eprintln!(
-                                "Failed to write default config '{}': {}",
-                                default_path.display(),
-                                e
-                            );
-                            return ExitCode::from(2);
-                        }
-                        config_was_created = true;
                     }
                 }
 

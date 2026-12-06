@@ -5,7 +5,7 @@
 
 use crate::cli::ResetArgs;
 use chrono::{DateTime, Utc};
-use git_same_core::config::{Config, WorkspaceConfig, WorkspaceManager};
+use git_same_core::config::{with_config_lock, Config, WorkspaceConfig, WorkspaceManager};
 use git_same_core::errors::{AppError, Result};
 use git_same_core::output::Output;
 use std::io::{self, BufRead, Write};
@@ -98,7 +98,10 @@ fn execute_reset_with_precondition(
     if matches!(scope, ResetScope::Everything | ResetScope::ConfigOnly) {
         before_config_removal()?;
     }
-    execute_reset(scope, target, output)
+    // Taken after the precondition, which takes and releases the monitor's
+    // control lock itself: the config lock is not re-entrant. `config.lock`
+    // stays behind, because a lock file is never deleted.
+    with_config_lock(|| execute_reset(scope, target, output))
 }
 
 /// Discover what files and directories exist that could be removed.

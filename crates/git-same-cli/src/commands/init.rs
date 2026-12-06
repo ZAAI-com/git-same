@@ -4,7 +4,7 @@
 
 use crate::cli::InitArgs;
 use git_same_core::checks::{self, CheckResult};
-use git_same_core::config::Config;
+use git_same_core::config::{with_config_lock, Config};
 use git_same_core::errors::{AppError, Result};
 use git_same_core::output::Output;
 
@@ -27,23 +27,23 @@ pub async fn run(args: &InitArgs, output: &Output) -> Result<()> {
         None => Config::default_path()?,
     };
 
-    if config_path.exists() && !args.force {
-        return Err(AppError::config(format!(
-            "Config file already exists at {}. Use --force to overwrite.",
-            config_path.display()
-        )));
+    let write = || {
+        if config_path.exists() && !args.force {
+            return Err(AppError::config(format!(
+                "Config file already exists at {}. Use --force to overwrite.",
+                config_path.display()
+            )));
+        }
+        // In one step, so a host reading the config never sees half of it.
+        Config::write_default_to(&config_path)
+    };
+    // The default config is shared with every other host, so it is checked
+    // and written under the config lock. A `--path` file is the caller's own.
+    if args.path.is_none() {
+        with_config_lock(write)?;
+    } else {
+        write()?;
     }
-
-    // Create parent directory
-    if let Some(parent) = config_path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| AppError::path(format!("Failed to create config directory: {}", e)))?;
-    }
-
-    // Write default config
-    let default_config = Config::default_toml();
-    std::fs::write(&config_path, default_config)
-        .map_err(|e| AppError::path(format!("Failed to write config: {}", e)))?;
 
     output.success(&format!("Created config at {}", config_path.display()));
 

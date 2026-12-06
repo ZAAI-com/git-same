@@ -28,6 +28,9 @@ fn test_show_default_some() {
 fn test_list_empty() {
     // This test may fail if user has workspaces configured;
     // the actual CRUD tests are in workspace_manager.rs
+    // It reads the config dir from the environment, which other tests
+    // redirect while they hold this lock.
+    let _env = crate::test_support::ENV_LOCK.blocking_lock();
     let config = Config::default();
     let output = quiet_output();
     let result = list(&config, &output);

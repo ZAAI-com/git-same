@@ -1034,25 +1034,11 @@ fn workspace_summaries() -> Result<Vec<WorkspaceSummary>, AppError> {
         .collect())
 }
 
+/// Creates the default config when it is missing. Takes the config lock only
+/// then, so call it before, never inside, a locked write.
 fn ensure_config_file() -> Result<PathBuf, AppError> {
-    let path = Config::default_path()?;
-    if !path.exists() {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|error| {
-                AppError::config(format!(
-                    "Failed to create config directory '{}': {error}",
-                    parent.display()
-                ))
-            })?;
-        }
-        fs::write(&path, Config::default_toml()).map_err(|error| {
-            AppError::config(format!(
-                "Failed to write default config at '{}': {error}",
-                path.display()
-            ))
-        })?;
-    }
-    Ok(path)
+    Config::create_default_if_missing()?;
+    Config::default_path()
 }
 
 fn app_config_dto(config: &Config, path: &Path, exists: bool) -> AppConfigDto {

@@ -327,6 +327,39 @@ impl Config {
         Self::load_from(&Self::default_path()?)
     }
 
+    /// Creates the config at the default path from [`Config::default_toml`]
+    /// unless a file is already there, and returns whether it did.
+    ///
+    /// The check is repeated under the config lock, so two hosts starting at
+    /// once never replace a config the other one has written meanwhile, and
+    /// the file appears in one step. Takes the lock only when the file is
+    /// missing.
+    pub fn create_default_if_missing() -> Result<bool, AppError> {
+        let path = Self::default_path()?;
+        if path.exists() {
+            return Ok(false);
+        }
+        super::with_config_lock(|| {
+            if path.exists() {
+                return Ok(false);
+            }
+            Self::write_default_to(&path)?;
+            Ok(true)
+        })
+    }
+
+    /// Writes [`Config::default_toml`] to `path` in one step, creating its
+    /// directory. Takes no lock: the caller decides whether the file is shared.
+    pub fn write_default_to(path: &Path) -> Result<(), AppError> {
+        crate::fsutil::atomic_write(path, Self::default_toml().as_bytes(), None).map_err(|e| {
+            AppError::config(format!(
+                "Failed to write default config '{}': {}",
+                path.display(),
+                e
+            ))
+        })
+    }
+
     /// Load configuration from a specific file, or return defaults if file doesn't exist.
     pub fn load_from(path: &Path) -> Result<Self, AppError> {
         if path.exists() {
