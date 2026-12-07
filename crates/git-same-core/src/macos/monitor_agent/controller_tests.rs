@@ -672,7 +672,12 @@ fn bootstrap_failure_restores_the_previous_installation_and_service() {
 
     let status = env.controller().ensure_running().unwrap();
 
-    assert_eq!(status.state, MonitorAgentState::Failed);
+    assert_eq!(
+        status.state,
+        MonitorAgentState::Failed,
+        "{status:?}\ncalls: {:?}",
+        env.system.mutating_calls()
+    );
     let detail = status.detail.unwrap();
     assert!(detail.contains("bootstrap"), "{detail}");
     assert!(detail.contains("rollback also failed"), "{detail}");
@@ -1001,8 +1006,8 @@ fn a_job_parked_while_the_app_was_missing_starts_once_it_is_back() {
 
     let status = env.launch_app(&app).unwrap();
 
-    assert!(status.running);
     let calls = env.system.mutating_calls();
+    assert!(status.running, "{status:?}\ncalls: {calls:?}");
     assert!(!calls.iter().any(|c| c.contains("kickstart")), "{calls:?}");
     assert_eq!(calls[0], format!("launchctl bootout gui/501/{LABEL}"));
 }
