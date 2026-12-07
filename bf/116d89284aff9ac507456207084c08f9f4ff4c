@@ -1,0 +1,19 @@
+.claude/CLAUDE.md
+  s_da2b75e96bf1a5::t_8eb2bdc6ccfb22 129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "bf116d89284aff9ac507456207084c08f9f4ff4c",
+  "prompts": {},
+  "sessions": {
+    "s_da2b75e96bf1a5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "523fb68b-334c-4ac2-8b15-c0297e781346",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
