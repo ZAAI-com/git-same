@@ -11,8 +11,9 @@ fn atomic_write_creates_parents_and_replaces_content() {
 
 #[test]
 fn atomic_write_accepts_a_bare_relative_filename() {
-    static CWD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _lock = CWD_LOCK.lock().unwrap();
+    // The working directory is process state: share the crate-wide lock that
+    // every other test changing or reading it holds.
+    let _lock = crate::test_support::lock_env();
     let dir = tempfile::tempdir().unwrap();
     let previous = std::env::current_dir().unwrap();
     std::env::set_current_dir(dir.path()).unwrap();
