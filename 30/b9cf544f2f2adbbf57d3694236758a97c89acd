@@ -1,0 +1,22 @@
+crates/git-same-cli/src/commands/setup_tests.rs
+  s_ce02e29470798a::t_7e53701e039ef5 16-30
+  s_ce02e29470798a::t_340b8b3953f040 1-15
+crates/git-same-cli/src/commands/setup.rs
+  s_ce02e29470798a::t_1b1f7fcb763d10 12,22-31,33-36,38,41-44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "30b9cf544f2f2adbbf57d3694236758a97c89acd",
+  "prompts": {},
+  "sessions": {
+    "s_ce02e29470798a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "701f4e1b-4b5e-4257-b686-5fcf3095a3cc",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
