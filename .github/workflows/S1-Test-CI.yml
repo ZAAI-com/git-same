@@ -105,7 +105,7 @@ jobs:
   tauri-debug-build:
     name: Tauri App Debug Build
     needs: [test]
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
         with:
@@ -175,6 +175,28 @@ jobs:
         run: |
           cd crates/git-same-app
           ui/node_modules/.bin/tauri build --debug --no-bundle
+
+      # Same Xcode as S2's release build, which is the only other place the
+      # FinderSync extension is compiled: an Xcode bump fails here first.
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.6'
+
+      - name: Build FinderSync extension (unsigned)
+        run: |
+          xcodebuild -version
+          xcodebuild \
+            -project macos/GitSameBadges.xcodeproj \
+            -scheme GitSameBadges \
+            -configuration Release \
+            -destination "generic/platform=macOS" \
+            SYMROOT="$RUNNER_TEMP/xcode-products" \
+            OBJROOT="$RUNNER_TEMP/xcode-obj" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+          test -d "$RUNNER_TEMP/xcode-products/Release/GitSameBadges.appex"
 
   coverage:
     name: Code Coverage
