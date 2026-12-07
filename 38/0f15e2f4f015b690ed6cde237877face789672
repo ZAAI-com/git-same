@@ -1,0 +1,21 @@
+crates/git-same-core/src/lib.rs
+  s_da2b75e96bf1a5::t_976fecee8ec6a3 41-42,48-50
+crates/git-same-core/src/fsutil_tests.rs
+  s_da2b75e96bf1a5::t_45bf94f2446da0 14-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "380f15e2f4f015b690ed6cde237877face789672",
+  "prompts": {},
+  "sessions": {
+    "s_da2b75e96bf1a5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "523fb68b-334c-4ac2-8b15-c0297e781346",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
