@@ -1,0 +1,21 @@
+crates/git-same-cli/src/setup/mod.rs
+  s_ce02e29470798a::t_340b8b3953f040 29-32,37
+crates/git-same-cli/src/commands/setup.rs
+  s_ce02e29470798a::t_340b8b3953f040 8-9,17-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1d15ef2481213bbbf9e0ef66f81db5b14bd6013e",
+  "prompts": {},
+  "sessions": {
+    "s_ce02e29470798a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "701f4e1b-4b5e-4257-b686-5fcf3095a3cc",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
