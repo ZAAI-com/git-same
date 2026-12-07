@@ -455,11 +455,13 @@ jobs:
       - name: Install Node
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
 
       - name: Enable pnpm
         # Same as S1: activate the pin from crates/git-same-app/ui/package.json.
+        # Node 25+ no longer bundles corepack, so install it first.
         run: |
+          npm install --global corepack@0.37.0
           corepack enable pnpm
           PINNED_PNPM="$(node -p "require('./crates/git-same-app/ui/package.json').packageManager.split('+')[0]")"
           corepack prepare "$PINNED_PNPM" --activate
