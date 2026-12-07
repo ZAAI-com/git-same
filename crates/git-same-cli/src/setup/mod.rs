@@ -26,13 +26,15 @@ use std::time::Duration;
 
 /// Run the setup wizard.
 ///
-/// Returns `Ok(true)` if the wizard completed (workspace saved),
-/// `Ok(false)` if the user cancelled.
-pub async fn run_setup() -> Result<bool> {
+/// `config_was_created` tells the requirements step whether the caller just
+/// created the default config. Returns `Ok(true)` if the wizard completed
+/// (workspace saved), `Ok(false)` if the user cancelled.
+pub async fn run_setup(config_was_created: bool) -> Result<bool> {
     let default_path = std::env::current_dir()
         .map(|p| state::tilde_collapse(&p.to_string_lossy()))
         .unwrap_or_else(|_| "~/Git-Same/GitHub".to_string());
     let mut state = SetupState::new(&default_path);
+    state.config_was_created = config_was_created;
 
     struct SetupTerminalGuard {
         raw_enabled: bool,
