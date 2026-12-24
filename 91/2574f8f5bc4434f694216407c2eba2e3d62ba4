@@ -1,0 +1,22 @@
+crates/git-same-core/src/macos/monitor_agent/controller.rs
+  s_9ea83f7c86c781::t_83e568c33ad3ce 109,111-115
+crates/git-same-core/src/macos/monitor_agent/controller_tests.rs
+  s_9ea83f7c86c781::t_7654fd95853b2e 467-480
+  s_9ea83f7c86c781::t_9373b0f5ae4095 466
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "912574f8f5bc4434f694216407c2eba2e3d62ba4",
+  "prompts": {},
+  "sessions": {
+    "s_9ea83f7c86c781": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3a9469ed-4550-4ed9-be31-dc6239a00372",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
