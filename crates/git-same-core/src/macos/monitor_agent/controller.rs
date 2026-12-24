@@ -106,7 +106,13 @@ impl Controller {
     /// lock; takes the config lock inside it, like every config writer, so a
     /// writer that only takes the config lock (a redirected
     /// `GIT_SAME_CONFIG_DIR` naming the default directory) cannot interleave.
+    /// A missing config stays missing, and no lock is taken for it.
     fn write_autostart(&self, autostart: bool) -> std::result::Result<(), AppError> {
+        // `set_monitor_autostart` would write nothing either, but taking the
+        // lock first would create the config directory and `config.lock`.
+        if !self.paths.config.exists() {
+            return Ok(());
+        }
         let _lock = ConfigFileLock::acquire(
             &config_lock_path(&self.paths.config),
             CONFIG_LOCK_WAIT,

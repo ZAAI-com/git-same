@@ -464,6 +464,21 @@ fn stop_never_installs_a_missing_helper() {
 }
 
 #[test]
+fn monitor_commands_without_a_config_create_nothing_in_the_config_dir() {
+    let env = env();
+    let config_dir = env.paths.config.parent().unwrap();
+
+    env.controller().start().unwrap();
+    assert!(!config_dir.exists(), "start created the config dir");
+
+    env.controller().stop().unwrap();
+    assert!(!config_dir.exists(), "stop created the config dir");
+
+    env.controller().uninstall().unwrap();
+    assert!(!config_dir.exists(), "uninstall created the config dir");
+}
+
+#[test]
 fn explicit_stop_survives_automatic_recovery() {
     let env = env();
     env.controller().ensure_running().unwrap();
