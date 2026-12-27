@@ -1,0 +1,19 @@
+docs/plans/stability-review-remediation.md
+  s_baa8ea701beadb::t_841bccf84d0c78 1-32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "44344f3a0146529b2bf6931bd01d179e2fad11aa",
+  "prompts": {},
+  "sessions": {
+    "s_baa8ea701beadb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b47b-5c97-7e83-9c98-a399ba284adf",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
