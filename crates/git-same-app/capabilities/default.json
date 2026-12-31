@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for the main Git-Same window: core IPC plus event listen/emit for the status-updated stream.",
+  "description": "Default capability for the main Git-Same window: core IPC, event listen/emit for the status-updated stream, the folder picker, and confirmation dialogs.",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "core:event:default",
-    "dialog:allow-open"
+    "dialog:allow-open",
+    "dialog:allow-message"
   ]
 }

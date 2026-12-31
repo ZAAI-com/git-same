@@ -12,7 +12,7 @@
     selectedWorkspaceId,
     workspaces,
   } from '../stores/status';
-  import { chooseFolder, discoverProviderOrgs, readWorkspace } from '../lib/tauri';
+  import { chooseFolder, confirmWorkspaceRemoval, discoverProviderOrgs, readWorkspace } from '../lib/tauri';
   import { linesToList, listToLines, relativeTime } from '../lib/utils';
   import type {
     CloneOptionsDto,
@@ -226,13 +226,13 @@
   }
 
   async function remove() {
-    if (!workspaceId) return;
-    if (!window.confirm('Remove this workspace from Git-Same? Repository folders stay on disk.')) {
-      return;
-    }
+    // The workspace asked about, even if the selection changes meanwhile.
+    const id = workspaceId;
+    if (!id) return;
     removing = true;
     try {
-      await removeWorkspace(workspaceId);
+      if (!(await confirmWorkspaceRemoval())) return;
+      await removeWorkspace(id);
       loadedId = '';
     } catch (err) {
       errorMessage.set(String(err));

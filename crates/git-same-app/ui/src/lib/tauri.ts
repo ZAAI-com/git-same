@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { open } from '@tauri-apps/plugin-dialog';
+import { confirm, open } from '@tauri-apps/plugin-dialog';
 import type {
   AppConfigDto,
   AppConfigInput,
@@ -137,6 +137,19 @@ export async function chooseFolder(defaultPath?: string): Promise<string | null>
     defaultPath,
   });
   return typeof selected === 'string' ? selected : null;
+}
+
+/**
+ * Asks before a workspace is removed. Not `window.confirm`: the dialog plugin
+ * replaces it with an async version, whose promise is always truthy.
+ */
+export function confirmWorkspaceRemoval(): Promise<boolean> {
+  return confirm('Remove this workspace from Git-Same? Repository folders stay on disk.', {
+    title: 'Remove workspace',
+    kind: 'warning',
+    okLabel: 'Remove',
+    cancelLabel: 'Cancel',
+  });
 }
 
 export function onStatusUpdated(callback: (snapshot: StatusSnapshot) => void) {
