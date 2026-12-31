@@ -1,0 +1,43 @@
+crates/git-same-core/src/errors/monitor_agent.rs
+  s_e39fca31bd112f::t_8d7bf6f53f464c 34-38,106-108,115,133-135
+crates/git-same-core/src/lib.rs
+  s_e39fca31bd112f::t_fb9b0a3713b040 5-9
+crates/git-same-cli/src/commands/scan_tests.rs
+  s_e39fca31bd112f::t_fb9b0a3713b040 201-288
+crates/git-same-cli/src/commands/scan.rs
+  s_e39fca31bd112f::t_fb9b0a3713b040 12-40,95-109,112
+crates/git-same-core/src/macos/monitor_agent/controller_tests.rs
+  s_e39fca31bd112f::t_fb9b0a3713b040 69-81,1402-1446
+docs/plans/stability-review-remediation.md
+  s_e39fca31bd112f::t_fb9b0a3713b040 3,21,23-25
+crates/git-same-core/src/fsutil_tests.rs
+  s_e39fca31bd112f::t_8d7bf6f53f464c 185-224
+docs/DEVELOPMENT.md
+  s_e39fca31bd112f::t_bafa4ac970565f 126-136
+crates/git-same-core/Cargo.toml
+  s_e39fca31bd112f::t_fb9b0a3713b040 11
+crates/git-same-core/src/errors/monitor_agent_tests.rs
+  s_e39fca31bd112f::t_fb9b0a3713b040 7,15
+crates/git-same-core/src/fsutil.rs
+  s_e39fca31bd112f::t_8d7bf6f53f464c 133-135,142,148-153,159-161
+crates/git-same-core/src/macos/monitor_agent/controller.rs
+  s_e39fca31bd112f::t_8d7bf6f53f464c 77-86,282,289,291-295,299,666-669
+crates/git-same-cli/src/main.rs
+  s_e39fca31bd112f::t_8d7bf6f53f464c 80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "537ecf4c0d79ed872ffcf484087ef6912470b324",
+  "prompts": {},
+  "sessions": {
+    "s_e39fca31bd112f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2f39ffff-ffe4-4254-8ccd-4c06ca16db4f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
