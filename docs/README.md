@@ -120,7 +120,7 @@ Configure a workspace (interactive wizard):
 git-same setup [--name <NAME>]
 ```
 
-Walks through provider selection, authentication, org filters, and base path.
+Walks through provider selection, authentication, org filters, and base path. The workspace is registered in the default configuration, so `--config` is not supported here; set `GIT_SAME_CONFIG_DIR` to use another config directory.
 
 | ![Setup Wizard: org selection](screenshots/tui-setup-workspace.png) |
 |:---:|

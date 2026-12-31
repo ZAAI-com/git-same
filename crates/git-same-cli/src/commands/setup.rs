@@ -7,13 +7,25 @@ use crate::cli::SetupArgs;
 #[cfg(feature = "tui")]
 use git_same_core::config::Config;
 #[cfg(feature = "tui")]
-use git_same_core::errors::Result;
+use git_same_core::errors::{AppError, Result};
 #[cfg(feature = "tui")]
 use git_same_core::output::{format_success, Output};
+#[cfg(feature = "tui")]
+use std::path::Path;
 
 /// Run the setup wizard. Returns `true` when a workspace was configured.
+///
+/// `--config` is refused before anything is written: the wizard registers the
+/// workspace in the default config, so accepting it would change another file
+/// than the one the caller named.
 #[cfg(feature = "tui")]
-pub async fn run(_args: &SetupArgs, output: &Output) -> Result<bool> {
+pub async fn run(_args: &SetupArgs, config_path: Option<&Path>, output: &Output) -> Result<bool> {
+    if config_path.is_some() {
+        return Err(AppError::config(
+            "'gisa setup' does not support --config: it always registers the workspace in the \
+             default configuration. Set GIT_SAME_CONFIG_DIR to use another config directory.",
+        ));
+    }
     // The wizard registers the workspace in the default config. Create a
     // missing one first, as the TUI does at start, so the save at the end of
     // the wizard does not fail with "Run 'gisa init' first".

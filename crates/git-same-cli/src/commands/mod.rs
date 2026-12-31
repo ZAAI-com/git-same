@@ -88,7 +88,7 @@ async fn dispatch(command: &Command, config_path: Option<&Path>, output: &Output
         }
         Command::Scan(args) => return scan::run(args, config_path, output).map(|n| n > 0),
         #[cfg(feature = "tui")]
-        Command::Setup(args) => return setup::run(args, output).await,
+        Command::Setup(args) => return setup::run(args, config_path, output).await,
         _ => {}
     }
 

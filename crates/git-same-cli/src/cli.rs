@@ -81,7 +81,9 @@ Examples:
         long_about = "Launch an interactive wizard to configure a new workspace. \
             The wizard prompts for a base directory, GitHub organizations or users \
             to mirror, clone method (SSH/HTTPS), and filter rules. Run this after \
-            `gisa init` to set up your first workspace, or again to add more.",
+            `gisa init` to set up your first workspace, or again to add more. \
+            The workspace is registered in the default configuration: --config is \
+            not supported here, set GIT_SAME_CONFIG_DIR to use another config directory.",
         after_help = "\
 Examples:
   gisa setup                 Start the interactive wizard

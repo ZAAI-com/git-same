@@ -569,6 +569,27 @@ fn test_scan_register_requires_init() {
 }
 
 #[test]
+fn test_setup_refuses_a_custom_config_and_writes_nothing() {
+    let temp = tempfile::TempDir::new().expect("Failed to create temp dir");
+    let home = temp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let existing = temp.path().join("existing.toml");
+    std::fs::write(&existing, "# mine\n").unwrap();
+    let missing = temp.path().join("missing.toml");
+
+    for config in [&existing, &missing] {
+        let output = run_cli_with_env(&home, &["--config", config.to_str().unwrap(), "setup"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("GIT_SAME_CONFIG_DIR"), "{stderr}");
+    }
+
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), "# mine\n");
+    assert!(!missing.exists());
+    assert!(!default_config_path(&home).exists());
+}
+
+#[test]
 fn test_scan_register_uses_custom_config_path() {
     use tempfile::TempDir;
 
