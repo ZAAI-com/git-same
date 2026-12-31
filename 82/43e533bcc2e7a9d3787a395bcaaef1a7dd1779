@@ -1,0 +1,28 @@
+crates/git-same-cli/src/commands/setup.rs
+  s_e39fca31bd112f::t_bafa4ac970565f 10,13-14,17-20,22-28
+docs/README.md
+  s_e39fca31bd112f::t_57dc00a2e8d240 123
+crates/git-same-cli/src/cli.rs
+  s_e39fca31bd112f::t_bafa4ac970565f 84-86
+crates/git-same-cli/src/commands/mod.rs
+  s_e39fca31bd112f::t_bafa4ac970565f 91
+crates/git-same-cli/tests/integration_test.rs
+  s_e39fca31bd112f::t_bafa4ac970565f 572-591
+  s_e39fca31bd112f::t_130b8c2973e56f 571
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8243e533bcc2e7a9d3787a395bcaaef1a7dd1779",
+  "prompts": {},
+  "sessions": {
+    "s_e39fca31bd112f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2f39ffff-ffe4-4254-8ccd-4c06ca16db4f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
