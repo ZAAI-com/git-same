@@ -229,16 +229,17 @@ async fn dispatch_key(app: &mut App, key: KeyEvent, backend_tx: &UnboundedSender
 }
 
 /// Quit, unless the setup wizard's save is running: a started write cannot
-/// be cancelled, so the first press quits once it has answered (a failed save
-/// keeps the app open to show why) and a second press quits at once.
+/// be cancelled, and the process would wait for it anyway. The app then quits
+/// once the save went through; a failed one keeps it open to show why.
+/// Pressing again changes nothing.
 fn request_quit(app: &mut App) {
     let setup = app
         .setup_state
         .as_mut()
         .filter(|setup| app.screen == Screen::WorkspaceSetup && setup.is_saving());
     match setup {
-        Some(setup) if !setup.quit_after_save => setup.quit_after_save = true,
-        _ => app.should_quit = true,
+        Some(setup) => setup.quit_after_save = true,
+        None => app.should_quit = true,
     }
 }
 

@@ -153,7 +153,7 @@ async fn run_wizard(
         if crossterm::event::poll(Duration::from_millis(100))? {
             if let Ok(event) = crossterm::event::read() {
                 match event {
-                    CtEvent::Key(key) => {
+                    CtEvent::Key(key) if crate::tui::event::is_key_input(&key) => {
                         handler::handle_key(state, key).await;
                     }
                     CtEvent::Resize(_, _) => {

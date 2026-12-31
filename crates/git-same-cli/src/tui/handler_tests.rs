@@ -1281,10 +1281,15 @@ async fn quitting_while_saving_waits_for_the_answer() {
     assert!(!setup.quit_after_save);
     assert_eq!(setup.error_message.as_deref(), Some("busy"));
 
-    // A second press quits at once.
-    let mut app = app_confirming(std::path::Path::new("/tmp/git-same-never-written"));
-    let _request = started_save(&mut app);
-    handle_event(&mut app, terminal(KeyCode::Char('q')), &tx).await;
-    handle_event(&mut app, terminal(KeyCode::Char('q')), &tx).await;
-    assert!(app.should_quit);
+    // Pressing again changes nothing, whichever way the save goes.
+    for (result, quits) in [(Ok(()), true), (Err("busy".to_string()), false)] {
+        let mut app = app_confirming(std::path::Path::new("/tmp/git-same-never-written"));
+        let request = started_save(&mut app);
+        for _ in 0..3 {
+            handle_event(&mut app, terminal(KeyCode::Char('q')), &tx).await;
+            assert!(!app.should_quit, "never before the answer");
+        }
+        handle_backend_message(&mut app, answer(request, result), &tx);
+        assert_eq!(app.should_quit, quits);
+    }
 }

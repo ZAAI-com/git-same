@@ -107,3 +107,25 @@ fn backend_message_variants_construct_and_clone() {
         assert!(!dbg.is_empty());
     }
 }
+
+#[test]
+fn a_key_release_is_not_input_but_a_press_and_a_repeat_are() {
+    let key = |kind| {
+        app_event(CtEvent::Key(KeyEvent::new_with_kind(
+            KeyCode::Char('q'),
+            KeyModifiers::NONE,
+            kind,
+        )))
+    };
+
+    // Windows sends both of these for one key press.
+    assert!(matches!(
+        key(KeyEventKind::Press),
+        Some(AppEvent::Terminal(_))
+    ));
+    assert!(key(KeyEventKind::Release).is_none());
+    assert!(matches!(
+        key(KeyEventKind::Repeat),
+        Some(AppEvent::Terminal(_))
+    ));
+}

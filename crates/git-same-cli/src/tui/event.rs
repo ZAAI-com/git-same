@@ -1,6 +1,6 @@
 //! Event system: merges terminal input and backend notifications.
 
-use crossterm::event::{self, Event as CtEvent, KeyEvent};
+use crossterm::event::{self, Event as CtEvent, KeyEvent, KeyEventKind};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tracing::warn;
@@ -115,6 +115,21 @@ pub enum BackendMessage {
     CheckResults(Vec<CheckEntry>),
 }
 
+/// The app event for a terminal event, or `None` for one the TUI ignores.
+fn app_event(event: CtEvent) -> Option<AppEvent> {
+    match event {
+        CtEvent::Key(key) if is_key_input(&key) => Some(AppEvent::Terminal(key)),
+        CtEvent::Resize(w, h) => Some(AppEvent::Resize(w, h)),
+        _ => None,
+    }
+}
+
+/// Whether a key event is input: a press, or a repeat while the key is held.
+/// Windows also reports every release, which would act as a second press.
+pub(crate) fn is_key_input(key: &KeyEvent) -> bool {
+    key.kind != KeyEventKind::Release
+}
+
 /// Spawn the terminal event reader in a blocking thread.
 /// Returns a receiver for AppEvents and a sender for backend to push messages.
 pub fn spawn_event_loop(
@@ -139,10 +154,8 @@ pub fn spawn_event_loop(
 
             if has_event {
                 if let Ok(ev) = event::read() {
-                    let app_event = match ev {
-                        CtEvent::Key(key) => AppEvent::Terminal(key),
-                        CtEvent::Resize(w, h) => AppEvent::Resize(w, h),
-                        _ => continue,
+                    let Some(app_event) = app_event(ev) else {
+                        continue;
                     };
                     if event_tx.send(app_event).is_err() {
                         break;

@@ -59,5 +59,6 @@ fn the_status_bar_offers_no_keys_while_saving() {
 
     state.quit_after_save = true;
     let quitting = render_output(&state, 120, 40);
-    assert!(quitting.contains("Quits once saved") && quitting.contains("[q] Quit now"));
+    assert!(quitting.contains("Quits once saved"));
+    assert!(!quitting.contains("[q]"), "another press changes nothing");
 }

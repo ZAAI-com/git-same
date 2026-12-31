@@ -383,11 +383,7 @@ fn render_status_bar(state: &SetupState, frame: &mut Frame, area: Rect) {
             "Saving workspace..."
         };
         let top = if state.quit_after_save {
-            vec![
-                Span::styled("Quits once saved  ", yellow),
-                Span::styled("[q]", blue),
-                Span::styled(" Quit now", dim),
-            ]
+            vec![Span::styled("Quits once saved", yellow)]
         } else {
             vec![Span::styled(saving, yellow)]
         };
