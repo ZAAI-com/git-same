@@ -130,26 +130,35 @@ fn set_permissions(
 }
 
 /// Takes an exclusive lock on `file`, trying again every `poll` while another
-/// holder has it, for up to `limit` (zero: one try).
+/// holder has it, for up to `limit` (zero: one try). The last wait is cut to
+/// what is left of `limit`. A zero `poll` with a `limit` is refused: it would
+/// spin without ever using the limit up.
 ///
 /// Returns `Ok(true)` once the lock is held and `Ok(false)` when it is still
 /// held elsewhere after the wait. `sleep` does the waiting, so a caller with
 /// virtual time can pass its own. The lock belongs to this open file (flock,
 /// `LockFileEx`): another handle in the same process is turned away like
 /// another process, and closing `file` releases it.
-pub fn lock_within(
+pub(crate) fn lock_within(
     file: &std::fs::File,
     limit: std::time::Duration,
     poll: std::time::Duration,
     sleep: &dyn Fn(std::time::Duration),
 ) -> std::io::Result<bool> {
+    if poll.is_zero() && !limit.is_zero() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "a bounded lock wait needs a polling interval above zero",
+        ));
+    }
     let mut waited = std::time::Duration::ZERO;
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(true),
             Err(std::fs::TryLockError::WouldBlock) if waited < limit => {
-                sleep(poll);
-                waited += poll;
+                let nap = poll.min(limit - waited);
+                sleep(nap);
+                waited += nap;
             }
             Err(std::fs::TryLockError::WouldBlock) => return Ok(false),
             Err(std::fs::TryLockError::Error(e)) => return Err(e),

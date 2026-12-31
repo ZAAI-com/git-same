@@ -1,6 +1,6 @@
 # Stability review remediation
 
-This plan covers all eight review findings on `C/Stability`. Fix the lock and error handling first, then update the desktop and terminal callers. Verify the release version after the public API settles.
+This plan covers all eight review findings on `C/Stability`. Fix the lock and error handling first, then update the desktop and terminal callers.
 
 ## 1. Bound lock waits and preserve retryable errors
 
@@ -18,11 +18,11 @@ This plan covers all eight review findings on `C/Stability`. Fix the lock and er
 - **Findings 5 and 6.** Count only quit key press events. While a save is running, make every quit request use the same path. Record that the user wants to quit, keep the screen visible, and exit after success. On failure, clear the quit request and leave the wizard open with the error and retry prompt. Remove the “Quit now” hint, since Tokio waits for the running save before returning to the shell.
 - Add regression tests for a press followed by a Windows-style release, repeated quit presses, and both save outcomes. Hold a temporary config lock during a TUI smoke test, then release it and verify that the terminal returns after the save completes.
 
-## 4. Choose the release version before tagging
+## 4. Release version
 
-- **Finding 1.** Recommend a 4.0.0 release if removing Chrono remains a requirement. The proposed public API changes include removing the setup save functions, changing `Repo::pushed_at` to `jiff::Timestamp`, and adding `AppError::ConfigBusy` to an exhaustive enum. Cargo can otherwise resolve a consumer's `git-same-core = "3.3"` to an incompatible 3.4.0.
-- If 3.4.0 must ship, preserve the 3.3 public surface. Restore the setup entry points as wrappers, keep `Repo::pushed_at` compatible, and represent lock contention without adding a variant to the existing exhaustive enum. Keeping the Chrono type requires revisiting the dependency removal and audit changes.
-- Confirm compatibility against the published 3.3.0 API. Once the release path is chosen, align the workspace and CLI dependency versions, Cargo.lock, Tauri and UI manifests, and Finder extension bundle versions. For a major release, document the API migration for downstream Rust callers.
+- **Finding 1.** Decided: release as **3.4.0** and accept the Rust API break. On crates.io only `git-same` depends on `git-same-core`, and every release pins it exactly, so no known consumer breaks.
+- `git-same-core` is documented as the internal engine of `git-same`, without API stability between minor versions. Outside users should pin it exactly.
+- The changed items since 3.3.0 are listed in [`docs/DEVELOPMENT.md`](../DEVELOPMENT.md#the-git-same-core-crate).
 
 ## Verification before release
 

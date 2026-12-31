@@ -2,6 +2,11 @@
 //!
 //! Engine for git-same: discovery, clone/sync orchestration, IPC, status.
 //! See the `git-same` (CLI) crate for the user-facing binary.
+//!
+//! This is the internal engine of `git-same`, published so that `git-same`
+//! itself can be installed from crates.io. Its Rust API is not stable: a minor
+//! release may change or remove public items. Depend on it with an exact
+//! version, for example `git-same-core = "=3.4.0"`.
 
 pub mod api;
 pub mod auth;

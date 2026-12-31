@@ -66,6 +66,19 @@ impl Env {
         std::fs::write(&self.paths.config, content).unwrap();
     }
 
+    /// Holds the config lock like another git-same process would.
+    fn hold_config_lock(&self) -> std::fs::File {
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(config_lock_path(&self.paths.config))
+            .unwrap();
+        file.lock().unwrap();
+        file
+    }
+
     /// The running monitor finished its first scan.
     fn complete_scan(&self) {
         let pid = self.system.with(|s| s.active.as_ref().unwrap().pid);
@@ -1385,4 +1398,49 @@ fn corrupted_executable_helper_is_repaired_from_its_recorded_source() {
     env.controller_for(None).ensure_running().unwrap();
 
     assert_eq!(std::fs::read(&env.paths.helper).unwrap(), b"helper v1");
+}
+
+#[test]
+fn start_behind_a_held_config_lock_is_busy_and_changes_nothing() {
+    let env = env();
+    env.write_config("[monitor]\nautostart = false\n");
+    let _held = env.hold_config_lock();
+
+    let error = env.controller().start().unwrap_err();
+
+    assert!(matches!(error, MonitorAgentError::ConfigBusy(_)));
+    assert_eq!(error.exit_code(), 9);
+    assert!(error.is_retryable());
+    assert!(!read_monitor_autostart(&env.paths.config).unwrap());
+    assert!(env.system.mutating_calls().is_empty());
+}
+
+#[test]
+fn stop_behind_a_held_config_lock_still_stops_and_reports_busy() {
+    let env = env();
+    env.write_config("[monitor]\nautostart = true\n");
+    env.controller().ensure_running().unwrap();
+    let _held = env.hold_config_lock();
+
+    let error = env.controller().stop().unwrap_err();
+
+    assert!(matches!(error, MonitorAgentError::ConfigBusy(_)));
+    assert_eq!(error.exit_code(), 9);
+    assert!(error.to_string().contains("monitoring was stopped"));
+    assert!(env.system.with(|s| s.active.is_none()));
+    assert!(env.system.with(|s| s.disabled.contains(LABEL)));
+}
+
+#[test]
+fn a_malformed_config_is_a_configuration_error_not_a_busy_one() {
+    let env = env();
+    env.write_config("[monitor\n");
+
+    for error in [
+        env.controller().start().unwrap_err(),
+        env.controller().stop().unwrap_err(),
+    ] {
+        assert!(matches!(error, MonitorAgentError::Configuration(_)));
+        assert!(!error.is_retryable());
+    }
 }

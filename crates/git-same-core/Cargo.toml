@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 keywords = ["git", "github", "library"]
 categories = ["development-tools"]
-description = "Core engine for git-same: discovery, clone, sync, IPC, status."
+description = "Internal engine of git-same (discovery, clone, sync, IPC, status). No API stability between minor versions: pin it exactly."
 
 [features]
 # Exposes test helpers (e.g. Repo::test) for downstream crates' integration tests.

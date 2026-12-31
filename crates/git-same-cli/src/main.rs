@@ -77,7 +77,7 @@ async fn main() -> ExitCode {
                         Ok(created) => config_was_created = created,
                         Err(e) => {
                             eprintln!("{}", e);
-                            return ExitCode::from(2);
+                            return ExitCode::from(e.exit_code().clamp(1, 255) as u8);
                         }
                     }
                 }

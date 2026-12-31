@@ -182,3 +182,43 @@ fn lock_within_gives_up_after_the_limit_when_another_handle_holds_it() {
     )
     .unwrap());
 }
+
+#[test]
+fn lock_within_cuts_the_last_wait_to_what_is_left_of_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("x.lock");
+    let holder = open_lock(&path);
+    holder.lock().unwrap();
+    let contender = open_lock(&path);
+
+    let naps = std::cell::RefCell::new(Vec::new());
+    let held = lock_within(
+        &contender,
+        std::time::Duration::from_millis(250),
+        std::time::Duration::from_millis(100),
+        &|nap| naps.borrow_mut().push(nap.as_millis()),
+    )
+    .unwrap();
+
+    assert!(!held);
+    assert_eq!(naps.into_inner(), vec![100, 100, 50]);
+}
+
+#[test]
+fn lock_within_refuses_a_zero_poll_unless_it_tries_only_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("x.lock");
+    let holder = open_lock(&path);
+    holder.lock().unwrap();
+    let contender = open_lock(&path);
+    let zero = std::time::Duration::ZERO;
+
+    let error = lock_within(&contender, std::time::Duration::from_secs(1), zero, &|_| {
+        panic!("a refused wait never sleeps")
+    })
+    .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+
+    let once = lock_within(&contender, zero, zero, &|_| panic!("one try never sleeps")).unwrap();
+    assert!(!once);
+}

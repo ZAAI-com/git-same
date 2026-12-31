@@ -123,6 +123,17 @@ cargo test --workspace -- --nocapture
 
 Unit tests use colocated test files. Each `foo.rs` has a companion `foo_tests.rs` in the same directory, linked via `#[path]` attribute. Integration tests live in `crates/git-same-cli/tests/`.
 
+## The git-same-core crate
+
+`git-same-core` is the internal engine of `git-same`. It is published only so that `cargo install git-same` works, and its Rust API is not stable between minor versions. `git-same` pins it exactly; if you depend on it yourself, do the same (`git-same-core = "=3.4.0"`).
+
+Breaking changes from 3.3.0 to 3.4.0:
+
+- `types::Repo::pushed_at` is an `Option<jiff::Timestamp>` instead of an `Option<chrono::DateTime<Utc>>`.
+- `setup::save_workspace` and `setup::save_workspace_orgs` are gone. Prepare a `SetupSave` with `prepare_workspace_save` or `prepare_org_save`, then write it with `write_setup_save` (blocking) or `run_setup_save` (async).
+- `setup::SetupState` has new public fields for the save in progress.
+- `AppError::ConfigBusy` and `MonitorAgentError::ConfigBusy` are new variants. Both mean that another process held the config lock, and both are retryable.
+
 ## Linting and formatting
 
 ```bash

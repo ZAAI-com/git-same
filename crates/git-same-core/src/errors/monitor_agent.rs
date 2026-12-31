@@ -31,6 +31,11 @@ pub enum MonitorAgentError {
     #[error("Another monitor operation is in progress")]
     Busy,
 
+    /// Another process held the config lock, so the Start/Stop preference
+    /// was not saved. Unlike [`Self::Busy`], the operation itself may have run.
+    #[error("{0}")]
+    ConfigBusy(String),
+
     /// An external command did not finish in time.
     #[error("'{command}' timed out after {}s", timeout.as_secs())]
     CommandTimeout { command: String, timeout: Duration },
@@ -98,14 +103,16 @@ impl MonitorAgentError {
     pub fn is_retryable(&self) -> bool {
         matches!(
             self,
-            MonitorAgentError::Busy | MonitorAgentError::CommandTimeout { .. }
+            MonitorAgentError::Busy
+                | MonitorAgentError::ConfigBusy(_)
+                | MonitorAgentError::CommandTimeout { .. }
         )
     }
 
     /// Process exit code for the CLI.
     pub fn exit_code(&self) -> i32 {
         match self {
-            MonitorAgentError::Busy => 9,
+            MonitorAgentError::Busy | MonitorAgentError::ConfigBusy(_) => 9,
             MonitorAgentError::Unsupported => 10,
             _ => 8,
         }
@@ -123,9 +130,9 @@ impl MonitorAgentError {
             MonitorAgentError::MissingSource(_) | MonitorAgentError::InvalidExecutable { .. } => {
                 "Reinstall Git-Same, then run 'gisa monitor --start'"
             }
-            MonitorAgentError::Busy | MonitorAgentError::CommandTimeout { .. } => {
-                "Wait a moment and try again"
-            }
+            MonitorAgentError::Busy
+            | MonitorAgentError::ConfigBusy(_)
+            | MonitorAgentError::CommandTimeout { .. } => "Wait a moment and try again",
             MonitorAgentError::Launchd { .. } => {
                 "Run 'gisa monitor --status' and check ~/Library/Logs/git-same"
             }

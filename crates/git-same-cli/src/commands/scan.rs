@@ -9,6 +9,35 @@ use std::path::{Path, PathBuf};
 
 /// Run the scan command. Returns how many workspaces were newly registered.
 pub fn run(args: &ScanArgs, config_path: Option<&Path>, output: &Output) -> Result<usize> {
+    run_with(args, config_path, output, &|ws_root| {
+        register(ws_root, config_path)
+    })
+}
+
+/// Adds one workspace to the registry.
+fn register(ws_root: &Path, config_path: Option<&Path>) -> Result<()> {
+    // Report an unreadable workspace without waiting for the lock.
+    WorkspaceStore::load(ws_root)?;
+    // The workspace config is shared with every other host, also when the
+    // registry is the caller's own `--config`. Loaded again inside the lock: a
+    // copy loaded before it can be older than a sync stamp or an edit that was
+    // saved while this command waited for the lock.
+    with_config_lock(|| {
+        let current = WorkspaceStore::load(ws_root)?;
+        match config_path {
+            Some(path) => WorkspaceStore::save_with_registry_config_path(&current, path),
+            None => WorkspaceStore::save(&current),
+        }
+    })
+}
+
+/// [`run`] with a chosen way to register one workspace.
+fn run_with(
+    args: &ScanArgs,
+    config_path: Option<&Path>,
+    output: &Output,
+    register: &dyn Fn(&Path) -> Result<()>,
+) -> Result<usize> {
     let root = match &args.path {
         Some(p) => p.clone(),
         None => std::env::current_dir()
@@ -63,36 +92,24 @@ pub fn run(args: &ScanArgs, config_path: Option<&Path>, output: &Output) -> Resu
             unregistered_count += 1;
 
             if args.register {
-                match WorkspaceStore::load(ws_root) {
-                    Ok(_) => {
-                        // The workspace config is shared with every other host,
-                        // also when the registry is the caller's own `--config`.
-                        // Loaded again inside the lock: a copy loaded before it
-                        // can be older than a sync stamp or an edit that was
-                        // saved while this command waited for the lock.
-                        let save_result = with_config_lock(|| {
-                            let current = WorkspaceStore::load(ws_root)?;
-                            match config_path {
-                                Some(path) => {
-                                    WorkspaceStore::save_with_registry_config_path(&current, path)
-                                }
-                                None => WorkspaceStore::save(&current),
-                            }
-                        });
-                        match save_result {
-                            Ok(()) => {
-                                output.success(&format!("    Registered: {}", tilde));
-                                unregistered_count = unregistered_count.saturating_sub(1);
-                                newly_registered += 1;
-                            }
-                            Err(e) => {
-                                output.warn(&format!("    Failed to register {}: {}", tilde, e));
-                                register_failures.push(format!("{}: {}", tilde, e));
-                            }
-                        }
+                match register(ws_root) {
+                    Ok(()) => {
+                        output.success(&format!("    Registered: {}", tilde));
+                        unregistered_count = unregistered_count.saturating_sub(1);
+                        newly_registered += 1;
+                    }
+                    // The lock was waited for in full. Every further workspace
+                    // would wait as long again, so give up here: a retry skips
+                    // what is registered by now.
+                    Err(AppError::ConfigBusy) => {
+                        output.summary(&format!(
+                            "Registered {} workspace(s), then stopped at {}",
+                            newly_registered, tilde
+                        ));
+                        return Err(AppError::ConfigBusy);
                     }
                     Err(e) => {
-                        output.warn(&format!("    Skipping {}: {}", tilde, e));
+                        output.warn(&format!("    Failed to register {}: {}", tilde, e));
                         register_failures.push(format!("{}: {}", tilde, e));
                     }
                 }

@@ -4,6 +4,7 @@ use crate::errors::AppError;
 #[test]
 fn exit_codes_distinguish_busy_and_unsupported() {
     assert_eq!(MonitorAgentError::Busy.exit_code(), 9);
+    assert_eq!(MonitorAgentError::ConfigBusy("x".into()).exit_code(), 9);
     assert_eq!(MonitorAgentError::Unsupported.exit_code(), 10);
     assert_eq!(MonitorAgentError::MissingSource("x".into()).exit_code(), 8);
 }
@@ -11,6 +12,7 @@ fn exit_codes_distinguish_busy_and_unsupported() {
 #[test]
 fn busy_and_timeout_are_retryable() {
     assert!(MonitorAgentError::Busy.is_retryable());
+    assert!(MonitorAgentError::ConfigBusy("x".into()).is_retryable());
     assert!(MonitorAgentError::CommandTimeout {
         command: "launchctl".into(),
         timeout: Duration::from_secs(10),

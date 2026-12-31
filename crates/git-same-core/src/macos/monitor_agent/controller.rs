@@ -74,6 +74,16 @@ impl StopOutcome {
     }
 }
 
+/// A failed preference write as a monitor error. A config lock held by
+/// another process stays retryable; anything else is a configuration error.
+fn preference_error(error: AppError, context: &str) -> MonitorAgentError {
+    let message = format!("{context}{error}");
+    match error {
+        AppError::ConfigBusy => MonitorAgentError::ConfigBusy(message),
+        _ => MonitorAgentError::Configuration(message),
+    }
+}
+
 impl Controller {
     pub fn new(system: Arc<dyn System>, user: UserContext, caller: Option<HelperSource>) -> Self {
         let paths = user.paths();
@@ -269,20 +279,24 @@ impl Controller {
         let stopped_before = read_monitor_autostart(&self.paths.config).is_ok_and(|on| !on);
         let disabled_before = self.launchd().is_disabled(LABEL)?;
         self.write_autostart(true)
-            .map_err(|e| MonitorAgentError::Configuration(e.to_string()))?;
+            .map_err(|e| preference_error(e, ""))?;
         self.launchd().enable(LABEL)?;
         if let Err(error) = self.bring_up(Intent::Explicit, restart) {
             // Nothing exists to run (the app is missing), which only shows
             // once the recorded owner is resolved. Put the persistent Stop
             // back so a later login does not load a job that cannot start.
             if matches!(error, MonitorAgentError::MissingSource(_)) {
-                if stopped_before {
+                let preference = if stopped_before {
                     self.write_autostart(false)
-                        .map_err(|e| MonitorAgentError::Configuration(e.to_string()))?;
-                }
+                } else {
+                    Ok(())
+                };
+                // Also when the preference could not be put back: either one
+                // alone keeps the job from loading at login.
                 if disabled_before {
                     self.launchd().disable(LABEL)?;
                 }
+                preference.map_err(|e| preference_error(e, ""))?;
             }
             return Err(error);
         }
@@ -649,9 +663,10 @@ impl Controller {
     fn stop_locked(&self) -> StopOutcome {
         // Never overwrites a malformed config: the edit refuses it.
         let preference_error = self.write_autostart(false).err().map(|e| {
-            MonitorAgentError::Configuration(format!(
-                "monitoring was stopped, but the preference could not be saved: {e}"
-            ))
+            preference_error(
+                e,
+                "monitoring was stopped, but the preference could not be saved: ",
+            )
         });
         let mut outcome = StopOutcome {
             preference_error,
