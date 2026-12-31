@@ -1,0 +1,25 @@
+crates/git-same-app/capabilities/default.json
+  s_e39fca31bd112f::t_8362372782f9b2 4,9-10
+crates/git-same-app/ui/src/routes/WorkspaceScreen.svelte
+  s_e39fca31bd112f::t_087d43ef45be14 15
+  s_e39fca31bd112f::t_8362372782f9b2 229-231,234-235
+crates/git-same-app/ui/src/lib/tauri.ts
+  s_e39fca31bd112f::t_8362372782f9b2 3,142-152
+  s_e39fca31bd112f::t_94f219fa830f53 153-154
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ee61082462b94deeefaf017321ded1d695d437bf",
+  "prompts": {},
+  "sessions": {
+    "s_e39fca31bd112f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2f39ffff-ffe4-4254-8ccd-4c06ca16db4f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
