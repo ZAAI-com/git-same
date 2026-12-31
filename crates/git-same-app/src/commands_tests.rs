@@ -252,7 +252,7 @@ fn ensure_config_creates_default_config() {
     let temp = TestDir::new("ensure-config");
     let _env = ConfigEnvGuard::new(temp.path());
 
-    let config = ensure_config().unwrap();
+    let config = ensure_config_inner().unwrap();
 
     assert!(config.exists);
     assert!(std::path::Path::new(&config.config_path).exists());
@@ -264,7 +264,7 @@ fn ensure_config_creates_default_config() {
 fn save_app_config_round_trips_structured_fields() {
     let temp = TestDir::new("save-config");
     let _env = ConfigEnvGuard::new(temp.path());
-    ensure_config().unwrap();
+    ensure_config_inner().unwrap();
 
     let saved = save_app_config_inner(AppConfigInput {
         structure: "{provider}/{org}/{repo}".to_string(),
@@ -310,13 +310,13 @@ fn save_app_config_round_trips_structured_fields() {
 fn workspace_save_and_delete_only_remove_metadata() {
     let temp = TestDir::new("workspace-crud");
     let _env = ConfigEnvGuard::new(temp.path());
-    ensure_config().unwrap();
+    ensure_config_inner().unwrap();
     let root = temp.path().join("workspace");
     let repo_file = root.join("acme/widgets/keep.txt");
     std::fs::create_dir_all(repo_file.parent().unwrap()).unwrap();
     std::fs::write(&repo_file, "keep").unwrap();
 
-    let detail = save_workspace(workspace_input(&root)).unwrap();
+    let detail = save_workspace_inner(workspace_input(&root)).unwrap();
 
     assert_eq!(detail.name, "workspace");
     assert!(detail.default);
@@ -326,7 +326,7 @@ fn workspace_save_and_delete_only_remove_metadata() {
         vec!["acme"]
     );
 
-    let workspaces = delete_workspace(detail.id).unwrap();
+    let workspaces = delete_workspace_inner(detail.id).unwrap();
 
     assert!(workspaces.is_empty());
     assert!(!root.join(".git-same").exists());
@@ -340,19 +340,19 @@ fn workspace_save_and_delete_only_remove_metadata() {
 fn set_default_workspace_can_set_and_clear_default() {
     let temp = TestDir::new("workspace-default");
     let _env = ConfigEnvGuard::new(temp.path());
-    ensure_config().unwrap();
+    ensure_config_inner().unwrap();
     let root = temp.path().join("workspace");
-    let detail = save_workspace(WorkspaceInput {
+    let detail = save_workspace_inner(WorkspaceInput {
         default: false,
         ..workspace_input(&root)
     })
     .unwrap();
 
-    let listed = set_default_workspace(Some(detail.id.clone())).unwrap();
+    let listed = set_default_workspace_inner(Some(detail.id.clone())).unwrap();
     assert_eq!(listed.len(), 1);
     assert!(listed[0].default);
 
-    let listed = set_default_workspace(None).unwrap();
+    let listed = set_default_workspace_inner(None).unwrap();
     assert_eq!(listed.len(), 1);
     assert!(!listed[0].default);
 }
@@ -361,11 +361,11 @@ fn set_default_workspace_can_set_and_clear_default() {
 fn save_workspace_can_clear_existing_default() {
     let temp = TestDir::new("workspace-clear-default");
     let _env = ConfigEnvGuard::new(temp.path());
-    ensure_config().unwrap();
+    ensure_config_inner().unwrap();
     let root = temp.path().join("workspace");
-    let detail = save_workspace(workspace_input(&root)).unwrap();
+    let detail = save_workspace_inner(workspace_input(&root)).unwrap();
 
-    let updated = save_workspace(WorkspaceInput {
+    let updated = save_workspace_inner(WorkspaceInput {
         id: Some(detail.id),
         default: false,
         ..workspace_input(&root)
@@ -380,15 +380,15 @@ fn save_workspace_can_clear_existing_default() {
 fn save_workspace_drops_the_discovery_cache_even_when_orgs_are_unchanged() {
     let temp = TestDir::new("workspace-cache");
     let _env = ConfigEnvGuard::new(temp.path());
-    ensure_config().unwrap();
+    ensure_config_inner().unwrap();
     let root = temp.path().join("workspace");
-    let detail = save_workspace(workspace_input(&root)).unwrap();
+    let detail = save_workspace_inner(workspace_input(&root)).unwrap();
     let cache = root.join(".git-same/cache.json");
     std::fs::write(&cache, "{}").unwrap();
 
     // Same orgs: a filter or the provider may still have changed, and the
     // cache holds what was found under the old ones.
-    save_workspace(WorkspaceInput {
+    save_workspace_inner(WorkspaceInput {
         id: Some(detail.id),
         ..workspace_input(&root)
     })
@@ -401,9 +401,9 @@ fn save_workspace_drops_the_discovery_cache_even_when_orgs_are_unchanged() {
 async fn read_workspace_structure_uses_discovery_cache() {
     let temp = TestDir::new("workspace-structure");
     let _env = ConfigEnvGuard::new(temp.path());
-    ensure_config().unwrap();
+    ensure_config_inner().unwrap();
     let root = temp.path().join("workspace");
-    let detail = save_workspace(WorkspaceInput {
+    let detail = save_workspace_inner(WorkspaceInput {
         structure: Some("{provider}/{org}/{repo}".to_string()),
         ..workspace_input(&root)
     })
@@ -538,7 +538,7 @@ fn parse_pluginkit_output_ignores_other_extensions() {
 fn stale_settings_form_after_cli_stop_keeps_monitoring_stopped() {
     let temp = TestDir::new("stale-form");
     let _env = ConfigEnvGuard::new(temp.path());
-    let form = ensure_config().unwrap();
+    let form = ensure_config_inner().unwrap();
     assert!(form.monitor.autostart);
     let path = std::path::PathBuf::from(&form.config_path);
 
@@ -578,7 +578,7 @@ fn stale_settings_form_after_cli_stop_keeps_monitoring_stopped() {
 fn saving_settings_never_replaces_a_malformed_config() {
     let temp = TestDir::new("malformed-save");
     let _env = ConfigEnvGuard::new(temp.path());
-    let form = ensure_config().unwrap();
+    let form = ensure_config_inner().unwrap();
     let broken = "concurrency = = 1\n";
     std::fs::write(&form.config_path, broken).unwrap();
 
@@ -849,4 +849,35 @@ fn full_disk_access_message_explains_each_state() {
         full_disk_access_message(&not_applicable),
         "not applicable on this platform"
     );
+}
+
+/// The config lock is held elsewhere: the command waits on a worker, so the
+/// thread that called it (the UI thread in the app) keeps running.
+#[tokio::test]
+async fn a_config_write_waits_for_the_lock_without_blocking_its_caller() {
+    let temp = TestDir::new("config-write-async");
+    let _env = ConfigEnvGuard::new(temp.path());
+    let config_path = Config::default_path().unwrap();
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(git_same_core::config::config_lock_path(&config_path))
+        .unwrap();
+    held.lock().unwrap();
+
+    let write = ensure_config();
+    tokio::pin!(write);
+    // A blocking command would not return control before the 20 s lock limit.
+    let started = std::time::Instant::now();
+    assert!(tokio::time::timeout(Duration::from_millis(200), &mut write)
+        .await
+        .is_err());
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(!config_path.exists());
+
+    drop(held);
+    assert!(write.await.unwrap().exists);
+    assert!(config_path.exists());
 }

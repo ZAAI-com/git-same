@@ -271,8 +271,33 @@ pub fn read_app_config() -> Result<AppConfigDto, String> {
     Ok(app_config_dto(&config, &path, exists))
 }
 
+/// Serializes the commands that write configuration. Several of them take the
+/// config lock more than once, and off the main thread nothing else keeps two
+/// of them from interleaving between those steps.
+static CONFIG_WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Runs a configuration write off the UI thread: it can wait many seconds for
+/// another git-same process to release the config lock.
+async fn run_config_write<T, E>(
+    write: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    E: std::fmt::Display + Send + 'static,
+{
+    let _write = CONFIG_WRITES.lock().await;
+    tauri::async_runtime::spawn_blocking(write)
+        .await
+        .map_err(error_string)?
+        .map_err(error_string)
+}
+
 #[tauri::command]
-pub fn ensure_config() -> Result<AppConfigDto, String> {
+pub async fn ensure_config() -> Result<AppConfigDto, String> {
+    run_config_write(ensure_config_inner).await
+}
+
+fn ensure_config_inner() -> Result<AppConfigDto, String> {
     let path = ensure_config_file().map_err(error_string)?;
     let config = Config::load_from(&path).map_err(error_string)?;
     Ok(app_config_dto(&config, &path, true))
@@ -284,10 +309,7 @@ pub fn ensure_config() -> Result<AppConfigDto, String> {
 /// replaced.
 #[tauri::command]
 pub async fn save_app_config(input: AppConfigInput) -> Result<AppConfigDto, String> {
-    let dto = tauri::async_runtime::spawn_blocking(move || save_app_config_inner(input))
-        .await
-        .map_err(error_string)?
-        .map_err(error_string)?;
+    let dto = run_config_write(move || save_app_config_inner(input)).await?;
     nudge_monitor_refresh();
     Ok(dto)
 }
@@ -309,7 +331,13 @@ pub fn read_workspace(workspace_id: String) -> Result<WorkspaceDetailDto, String
 }
 
 #[tauri::command]
-pub fn save_workspace(input: WorkspaceInput) -> Result<WorkspaceDetailDto, String> {
+pub async fn save_workspace(input: WorkspaceInput) -> Result<WorkspaceDetailDto, String> {
+    let detail = run_config_write(move || save_workspace_inner(input)).await?;
+    nudge_monitor_refresh();
+    Ok(detail)
+}
+
+fn save_workspace_inner(input: WorkspaceInput) -> Result<WorkspaceDetailDto, String> {
     ensure_config_file().map_err(error_string)?;
     let config = Config::load().map_err(error_string)?;
     let previous = input
@@ -372,12 +400,17 @@ pub fn save_workspace(input: WorkspaceInput) -> Result<WorkspaceDetailDto, Strin
     }
 
     let config = Config::load().map_err(error_string)?;
-    nudge_monitor_refresh();
     Ok(workspace_detail(&workspace, &config))
 }
 
 #[tauri::command]
-pub fn delete_workspace(workspace_id: String) -> Result<Vec<WorkspaceSummary>, String> {
+pub async fn delete_workspace(workspace_id: String) -> Result<Vec<WorkspaceSummary>, String> {
+    let remaining = run_config_write(move || delete_workspace_inner(workspace_id)).await?;
+    nudge_monitor_refresh();
+    Ok(remaining)
+}
+
+fn delete_workspace_inner(workspace_id: String) -> Result<Vec<WorkspaceSummary>, String> {
     let config = Config::load().map_err(error_string)?;
     let workspace =
         WorkspaceManager::resolve(Some(&workspace_id), &config).map_err(error_string)?;
@@ -389,12 +422,17 @@ pub fn delete_workspace(workspace_id: String) -> Result<Vec<WorkspaceSummary>, S
         with_config_lock(|| Config::save_default_workspace(None)).map_err(error_string)?;
     }
 
-    nudge_monitor_refresh();
     workspace_summaries().map_err(error_string)
 }
 
 #[tauri::command]
-pub fn set_default_workspace(
+pub async fn set_default_workspace(
+    workspace_id: Option<String>,
+) -> Result<Vec<WorkspaceSummary>, String> {
+    run_config_write(move || set_default_workspace_inner(workspace_id)).await
+}
+
+fn set_default_workspace_inner(
     workspace_id: Option<String>,
 ) -> Result<Vec<WorkspaceSummary>, String> {
     match workspace_id

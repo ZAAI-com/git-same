@@ -26,6 +26,7 @@
   let loadedId = '';
   let loading = false;
   let saving = false;
+  let removing = false;
   let discovering = false;
   let workspaceId: string | null = null;
   let root = '';
@@ -229,8 +230,15 @@
     if (!window.confirm('Remove this workspace from Git-Same? Repository folders stay on disk.')) {
       return;
     }
-    await removeWorkspace(workspaceId);
-    loadedId = '';
+    removing = true;
+    try {
+      await removeWorkspace(workspaceId);
+      loadedId = '';
+    } catch (err) {
+      errorMessage.set(String(err));
+    } finally {
+      removing = false;
+    }
   }
 
   function optionalNumber(value: string): number | null {
@@ -268,12 +276,12 @@
       </div>
       <div class="actions">
         {#if workspaceId}
-          <button class="danger" type="button" on:click={remove}>
+          <button class="danger" type="button" on:click={remove} disabled={saving || removing}>
             <Trash2 size={16} />
-            <span>Delete</span>
+            <span>{removing ? 'Deleting' : 'Delete'}</span>
           </button>
         {/if}
-        <button class="primary" type="submit" disabled={saving}>
+        <button class="primary" type="submit" disabled={saving || removing}>
           <Save size={16} />
           <span>{saving ? 'Saving' : 'Save'}</span>
         </button>

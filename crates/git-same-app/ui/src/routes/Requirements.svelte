@@ -5,6 +5,7 @@
   import { monitorStatus } from '../stores/monitor';
   import {
     createDefaultConfig,
+    errorMessage,
     loadRequirements,
     requirements,
     requirementsLoading,
@@ -28,8 +29,24 @@
     return null;
   }
 
+  let creating = false;
+
+  async function createConfig() {
+    creating = true;
+    errorMessage.set('');
+    try {
+      await createDefaultConfig();
+      // Only after a success: the checks clear the error message.
+      await loadRequirements();
+    } catch (err) {
+      errorMessage.set(String(err));
+    } finally {
+      creating = false;
+    }
+  }
+
   function runAction(action: 'config' | 'extensions' | 'fda') {
-    if (action === 'config') void createDefaultConfig().then(loadRequirements);
+    if (action === 'config') void createConfig();
     if (action === 'extensions') void openUrl(EXTENSIONS_URL);
     if (action === 'fda') void openUrl(FDA_URL);
   }
@@ -87,7 +104,11 @@
             {check.critical ? 'Critical' : 'Optional'}
           </span>
           {#if action && !check.passed}
-            <button type="button" on:click={() => runAction(action)}>
+            <button
+              type="button"
+              on:click={() => runAction(action)}
+              disabled={action === 'config' && creating}
+            >
               {#if action === 'config'}<FilePlus2 size={15} />{:else}<ExternalLink size={15} />{/if}
               <span>{actionLabel(action)}</span>
             </button>

@@ -12,6 +12,7 @@
 
   let loadedPath = '';
   let saving = false;
+  let creating = false;
   let structure = '{org}/{repo}';
   let concurrency = 4;
   let syncMode: SyncMode = 'fetch';
@@ -119,15 +120,27 @@
       saving = false;
     }
   }
+
+  async function createConfig() {
+    creating = true;
+    errorMessage.set('');
+    try {
+      await createDefaultConfig();
+    } catch (err) {
+      errorMessage.set(String(err));
+    } finally {
+      creating = false;
+    }
+  }
 </script>
 
 {#if !$appConfig}
   <EmptyState title="Config unavailable" detail="Create the default config before editing global settings.">
-    <button type="button" on:click={createDefaultConfig}>Create Config</button>
+    <button type="button" on:click={createConfig} disabled={creating}>Create Config</button>
   </EmptyState>
 {:else if !$appConfig.exists}
   <EmptyState title="Config file not created" detail="Git-Same can create a default config at the standard path.">
-    <button type="button" on:click={createDefaultConfig}>Create Config</button>
+    <button type="button" on:click={createConfig} disabled={creating}>Create Config</button>
   </EmptyState>
 {:else}
   <form class="settings-form" on:submit|preventDefault={submit}>
