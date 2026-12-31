@@ -1,0 +1,28 @@
+crates/git-same-app/ui/src/routes/Requirements.svelte
+  s_e39fca31bd112f::t_57dc00a2e8d240 8,32-47,49,107-111
+crates/git-same-app/ui/src/routes/WorkspaceScreen.svelte
+  s_e39fca31bd112f::t_57dc00a2e8d240 29,233-241,279,281,284
+crates/git-same-app/ui/src/routes/Settings.svelte
+  s_e39fca31bd112f::t_57dc00a2e8d240 15,123-134,139,143
+crates/git-same-app/src/commands_tests.rs
+  s_e39fca31bd112f::t_57dc00a2e8d240 255,267,313,319,329,343,345,351,355,364,366,368,383,385,391,404,406,541,581,853-882
+  s_e39fca31bd112f::t_5c26f98483ebd4 883
+crates/git-same-app/src/commands.rs
+  s_e39fca31bd112f::t_57dc00a2e8d240 274-294,296-300,312,334-340,407-413,429-435
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9e5cb3ba93751f5588fafdaada91ce191f310b08",
+  "prompts": {},
+  "sessions": {
+    "s_e39fca31bd112f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2f39ffff-ffe4-4254-8ccd-4c06ca16db4f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Manuel <m@manuelgruber.com>"
+    }
+  }
+}
